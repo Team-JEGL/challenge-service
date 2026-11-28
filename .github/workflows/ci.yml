@@ -30,12 +30,6 @@ jobs:
       - name: Build, test and verify coverage
         run: ./gradlew --no-daemon --continue build koverVerify
 
-      - name: Show formatting corrections
-        if: failure()
-        run: |
-          ./gradlew --no-daemon ktlintFormat
-          git diff
-
   secrets:
     name: Secret scan
     runs-on: ubuntu-24.04

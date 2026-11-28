@@ -17,6 +17,8 @@ import org.springframework.security.oauth2.jose.jws.SignatureAlgorithm
 import org.springframework.security.oauth2.jwt.BadJwtException
 import org.springframework.security.oauth2.jwt.Jwt
 import org.springframework.security.oauth2.jwt.JwtDecoder
+import org.springframework.security.oauth2.jwt.JwtIssuerValidator
+import org.springframework.security.oauth2.jwt.JwtTypeValidator
 import org.springframework.security.oauth2.jwt.JwtValidators
 import org.springframework.security.oauth2.jwt.NimbusJwtDecoder
 import org.springframework.security.oauth2.server.resource.web.BearerTokenAuthenticationEntryPoint
@@ -45,7 +47,8 @@ class Security {
                 .validateType(false)
                 .jwsAlgorithm(SignatureAlgorithm.RS256)
                 .build()
-        val base = JwtValidators.createDefaultWithIssuer(issuer)
+        val tokenType = JwtTypeValidator("JWT", "at+jwt", "application/at+jwt").apply { setAllowEmpty(true) }
+        val base = JwtValidators.createDefaultWithValidators(JwtIssuerValidator(issuer), tokenType)
         decoder.setJwtValidator { jwt ->
             val result = base.validate(jwt)
             when {

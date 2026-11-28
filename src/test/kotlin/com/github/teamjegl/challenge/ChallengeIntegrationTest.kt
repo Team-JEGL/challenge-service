@@ -19,11 +19,12 @@ import com.github.teamjegl.challenge.domain.uuid7
 import com.nimbusds.jose.JOSEObjectType
 import com.nimbusds.jose.JWSAlgorithm
 import com.nimbusds.jose.JWSHeader
+import com.nimbusds.jose.JWSObject
+import com.nimbusds.jose.Payload
 import com.nimbusds.jose.crypto.RSASSASigner
 import com.nimbusds.jose.jwk.JWKSet
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
 import com.nimbusds.jwt.JWTClaimsSet
-import com.nimbusds.jwt.SignedJWT
 import com.sun.net.httpserver.HttpServer
 import org.apache.kafka.clients.consumer.KafkaConsumer
 import org.apache.kafka.common.serialization.StringDeserializer
@@ -42,6 +43,7 @@ import org.springframework.transaction.support.TransactionTemplate
 import org.testcontainers.kafka.KafkaContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
+import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
 import java.net.InetSocketAddress
 import java.net.URI
@@ -120,10 +122,10 @@ class ChallengeIntegrationTest {
         val user = id()
         val invalid =
             listOf(
-                token(user, audience = "another-service"),
+                token(user, audience = listOf("another-service")),
                 token(user, issuer = "https://untrusted.invalid"),
                 token(user, active = false),
-                token(user, stringAudience = true),
+                token(user, audience = "challenge-service"),
             )
         assertThat(request("GET", "/participations").statusCode()).isEqualTo(401)
         invalid.forEach { jwt ->
@@ -161,6 +163,15 @@ class ChallengeIntegrationTest {
         assertThat(count("completion", participation.participationId)).isEqualTo(1L)
         assertThat(count("completion_outbox", participation.participationId)).isEqualTo(1L)
 
+        val envelope = receiveCompletion(participation.participationId.toString())
+        val data = envelope.path("data")
+        assertThat(envelope.path("specversion").asText()).isEqualTo("1.0")
+        assertThat(envelope.path("partitionkey").asText()).isEqualTo(participation.participationId.toString())
+        assertThat(envelope.path("causationid").asText()).isEqualTo(last.eventId.toString())
+        assertThat(data.path("rewards").path(0).path("amount").asInt()).isEqualTo(7)
+    }
+
+    private fun receiveCompletion(key: String): JsonNode =
         KafkaConsumer<String, String>(
             mapOf(
                 "bootstrap.servers" to broker.bootstrapServers,
@@ -177,7 +188,7 @@ class ChallengeIntegrationTest {
             var matching = emptyList<String>()
             while (matching.isEmpty() && Instant.now() < deadline) {
                 matching =
-                    consumer.poll(Duration.ofMillis(500)).filter { it.key() == participation.participationId.toString() }.map {
+                    consumer.poll(Duration.ofMillis(500)).filter { it.key() == key }.map {
                         assertThat(
                             it
                                 .headers()
@@ -189,20 +200,8 @@ class ChallengeIntegrationTest {
                     }
             }
             assertThat(matching).hasSize(1)
-            val envelope = json.readTree(matching.single())
-            assertThat(envelope.path("specversion").asText()).isEqualTo("1.0")
-            assertThat(envelope.path("partitionkey").asText()).isEqualTo(participation.participationId.toString())
-            assertThat(envelope.path("causationid").asText()).isEqualTo(last.eventId.toString())
-            assertThat(
-                envelope
-                    .path("data")
-                    .path("rewards")
-                    .path(0)
-                    .path("amount")
-                    .asInt(),
-            ).isEqualTo(7)
+            json.readTree(matching.single())
         }
-    }
 
     @Test
     fun `concurrent recurring completion writes exactly one completion and outbox row`() {
@@ -274,7 +273,6 @@ class ChallengeIntegrationTest {
         assertThat(request("GET", "/participations?cursor=$cursor", token(id())).statusCode()).isEqualTo(400)
     }
 
-
     private fun count(
         table: String,
         participation: UUID,
@@ -322,10 +320,9 @@ class ChallengeIntegrationTest {
         user: UUID,
         scope: String = "challenge.participation:read challenge.participation:write",
         mfa: Boolean = false,
-        audience: String = "challenge-service",
+        audience: Any = listOf("challenge-service", "web-bff"),
         issuer: String = ISSUER,
         active: Boolean = true,
-        stringAudience: Boolean = false,
     ): String {
         val now = Instant.now()
         val claims =
@@ -333,7 +330,6 @@ class ChallengeIntegrationTest {
                 .Builder()
                 .issuer(issuer)
                 .subject(user.toString())
-                .audience(listOf(audience, "web-bff"))
                 .issueTime(Date.from(now.minusSeconds(if (active) 0 else 300)))
                 .expirationTime(Date.from(now.plusSeconds(if (active) 300 else -120)))
                 .jwtID(id().toString())
@@ -350,14 +346,8 @@ class ChallengeIntegrationTest {
                 .keyID(keyPair.keyID)
                 .type(JOSEObjectType("at+jwt"))
                 .build()
-        if (stringAudience) {
-            val raw = claims.toJSONObject().apply { put("aud", audience) }
-            return com.nimbusds.jose
-                .JWSObject(header, com.nimbusds.jose.Payload(raw))
-                .also { it.sign(RSASSASigner(keyPair)) }
-                .serialize()
-        }
-        return SignedJWT(header, claims).also { it.sign(RSASSASigner(keyPair)) }.serialize()
+        val raw = claims.toJSONObject().apply { put("aud", audience) }
+        return JWSObject(header, Payload(raw)).also { it.sign(RSASSASigner(keyPair)) }.serialize()
     }
 
     companion object {
