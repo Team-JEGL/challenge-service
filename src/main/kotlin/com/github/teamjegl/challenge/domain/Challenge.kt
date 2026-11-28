@@ -1,9 +1,6 @@
 package com.github.teamjegl.challenge.domain
 
 import java.time.Instant
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.ZoneId
 import java.util.UUID
 
 enum class ChallengeType { COMPLETION, CUMULATIVE, RECURRING }
@@ -50,23 +47,6 @@ data class Period(
     fun contains(now: Instant): Boolean = kind == PeriodKind.ALWAYS || (now >= requireNotNull(startsAt) && now < requireNotNull(endsAt))
 }
 
-data class Recurrence(
-    val resetLocalTime: String,
-    val timeZone: String,
-) {
-    fun validate() {
-        LocalTime.parse(resetLocalTime)
-        require(timeZone in ZoneId.getAvailableZoneIds())
-    }
-
-    fun cycle(now: Instant): LocalDate {
-        val zone = ZoneId.of(timeZone)
-        val localDate = now.atZone(zone).toLocalDate()
-        val boundary = localDate.atTime(LocalTime.parse(resetLocalTime)).atZone(zone).toInstant()
-        return if (now < boundary) localDate.minusDays(1) else localDate
-    }
-}
-
 data class Reward(
     val kind: RewardKind,
     val amount: Long? = null,
@@ -88,16 +68,15 @@ data class Definition(
     val progressMode: ProgressMode,
     val period: Period,
     val target: Int?,
-    val recurrence: Recurrence?,
     val rewards: List<Reward>,
 ) {
     fun validate() {
         require(title.isNotBlank() && title.length <= 100)
         require(description.length <= 2000 && rewards.size <= 20)
         require(if (type == ChallengeType.CUMULATIVE) target != null && target > 0 else target == null)
-        require((type == ChallengeType.RECURRING) == (recurrence != null))
+        require(type != ChallengeType.RECURRING)
+        require(type != ChallengeType.CUMULATIVE || progressMode == ProgressMode.SYSTEM_EVENT)
         period.validate()
-        recurrence?.validate()
         rewards.forEach(Reward::validate)
     }
 }
@@ -125,14 +104,11 @@ data class Participation(
         now: Instant,
     ): ParticipationStatus =
         when {
-            lastCompletedAt != null && challenge.definition.recurrence == null -> ParticipationStatus.COMPLETED
+            lastCompletedAt != null -> ParticipationStatus.COMPLETED
 
             challenge.status == ChallengeStatus.CLOSED ||
                 challenge.definition.period.endsAt
                     ?.let { now >= it } == true -> ParticipationStatus.EXPIRED
-
-            lastCompletedAt != null && challenge.definition.recurrence?.cycle(lastCompletedAt) ==
-                challenge.definition.recurrence?.cycle(now) -> ParticipationStatus.COMPLETED
 
             else -> ParticipationStatus.ACTIVE
         }

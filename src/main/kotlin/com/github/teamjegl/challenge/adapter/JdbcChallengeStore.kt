@@ -18,7 +18,6 @@ import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.ObjectMapper
 import java.sql.ResultSet
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneOffset
 import java.util.UUID
 
@@ -221,18 +220,14 @@ class JdbcChallengeStore(
             .update()
     }
 
-    override fun record(
-        event: CompletionEvent,
-        cycle: LocalDate?,
-    ) {
+    override fun record(event: CompletionEvent) {
         val completion = event.completion
         val at = completion.completedAt.atOffset(ZoneOffset.UTC)
         jdbc
-            .sql("insert into completion (id, participation_id, sequence, cycle, completed_at) values (?, ?, ?, ?, ?)")
+            .sql("insert into completion (id, participation_id, sequence, completed_at) values (?, ?, ?, ?)")
             .param(completion.completionId)
             .param(completion.participationId)
             .param(completion.completionSequence)
-            .param(cycle)
             .param(at)
             .update()
         jdbc

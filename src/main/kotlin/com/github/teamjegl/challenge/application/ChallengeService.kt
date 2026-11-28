@@ -12,7 +12,6 @@ import com.github.teamjegl.challenge.domain.ProgressMode
 import com.github.teamjegl.challenge.domain.uuid7
 import java.time.Clock
 import java.time.Instant
-import java.time.LocalDate
 import java.time.temporal.ChronoUnit
 import java.util.UUID
 
@@ -103,10 +102,7 @@ interface ChallengeStore {
 
     fun save(participation: Participation)
 
-    fun record(
-        event: CompletionEvent,
-        cycle: LocalDate?,
-    )
+    fun record(event: CompletionEvent)
 
     fun acceptEvent(
         event: SystemProgress,
@@ -175,7 +171,7 @@ class ChallengeService(
             val now = now()
             val challenge = openChallenge(participation.challengeId, now)
             checkMode(challenge, ProgressMode.MANUAL)
-            advance(challenge, participation, participation.progress?.target ?: 1, now)
+            advance(challenge, participation, 1, now)
                 ?: error("Direct completion must reach the target")
         }
 
@@ -261,7 +257,7 @@ class ChallengeService(
         }
         val completion = Completion(uuid7(now), participation.participationId, participation.completionCount + 1, now)
         store.save(participation.copy(progress = progress, completionCount = completion.completionSequence, lastCompletedAt = now))
-        store.record(CompletionEvent(uuid7(now), challenge, participation, completion, cause), challenge.definition.recurrence?.cycle(now))
+        store.record(CompletionEvent(uuid7(now), challenge, participation, completion, cause))
         return completion
     }
 }

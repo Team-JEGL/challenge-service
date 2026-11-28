@@ -28,10 +28,9 @@ create table completion (
     id uuid primary key,
     participation_id uuid not null references participation(id),
     sequence integer not null check (sequence > 0),
-    cycle date,
     completed_at timestamptz not null,
     unique (participation_id, sequence),
-    unique nulls not distinct (participation_id, cycle)
+    unique (participation_id)
 );
 
 create table completion_outbox (

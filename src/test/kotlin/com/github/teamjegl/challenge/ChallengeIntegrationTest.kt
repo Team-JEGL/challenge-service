@@ -12,7 +12,6 @@ import com.github.teamjegl.challenge.domain.ParticipationMode
 import com.github.teamjegl.challenge.domain.Period
 import com.github.teamjegl.challenge.domain.PeriodKind
 import com.github.teamjegl.challenge.domain.ProgressMode
-import com.github.teamjegl.challenge.domain.Recurrence
 import com.github.teamjegl.challenge.domain.Reward
 import com.github.teamjegl.challenge.domain.RewardKind
 import com.github.teamjegl.challenge.domain.uuid7
@@ -106,7 +105,6 @@ class ChallengeIntegrationTest {
         assertThat(response.statusCode()).isEqualTo(400)
         assertThat(response.body()).contains("VALIDATION_FAILED")
     }
-
 
     @Test
     fun `public catalog hides drafts and authenticated completion is idempotent and owned`() {
@@ -240,15 +238,14 @@ class ChallengeIntegrationTest {
         }
 
     @Test
-    fun `concurrent recurring completion writes exactly one completion and outbox row`() {
+    fun `concurrent manual completion writes exactly one completion and outbox row`() {
         val user = id()
         val definition =
             cumulative().copy(
-                type = ChallengeType.RECURRING,
+                type = ChallengeType.COMPLETION,
                 participationMode = ParticipationMode.MANUAL,
                 progressMode = ProgressMode.MANUAL,
                 target = null,
-                recurrence = Recurrence("05:00", "Asia/Seoul"),
             )
         val challenge = published(user, definition)
         val participation = service.join(user, id(), challenge)
@@ -333,7 +330,6 @@ class ChallengeIntegrationTest {
             ProgressMode.SYSTEM_EVENT,
             Period(PeriodKind.ALWAYS, null, null),
             2,
-            null,
             listOf(Reward(RewardKind.EXPERIENCE, amount = 7)),
         )
 

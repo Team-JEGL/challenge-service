@@ -141,7 +141,7 @@ private fun challengeJson(challenge: Challenge): Map<String, Any?> {
                 "endsAt" to definition.period.endsAt.iso(),
             ),
         "target" to definition.target,
-        "recurrence" to definition.recurrence,
+        "recurrence" to null,
         "rewards" to definition.rewards.map(::rewardJson),
         "status" to challenge.status,
         "createdAt" to challenge.createdAt.toString(),

@@ -19,14 +19,6 @@ class ChallengeTest {
     }
 
     @Test
-    fun `recurrence uses the configured local boundary and zone`() {
-        val recurrence = Recurrence("05:00", "Asia/Seoul")
-
-        assertThat(recurrence.cycle(Instant.parse("2026-11-28T19:59:59Z")).toString()).isEqualTo("2026-11-28")
-        assertThat(recurrence.cycle(Instant.parse("2026-11-28T20:00:00Z")).toString()).isEqualTo("2026-11-29")
-    }
-
-    @Test
     fun `definition validates type and settings`() {
         val draft =
             Definition(
@@ -37,13 +29,11 @@ class ChallengeTest {
                 ProgressMode.MANUAL,
                 Period(PeriodKind.ALWAYS, null, null),
                 null,
-                null,
                 emptyList(),
             )
 
         draft.validate()
-        draft.copy(type = ChallengeType.CUMULATIVE, target = 2).validate()
-        draft.copy(type = ChallengeType.RECURRING, recurrence = Recurrence("05:00", "Asia/Seoul")).validate()
+        draft.copy(type = ChallengeType.CUMULATIVE, progressMode = ProgressMode.SYSTEM_EVENT, target = 2).validate()
         assertThatThrownBy { draft.copy(type = ChallengeType.RECURRING).validate() }.isInstanceOf(IllegalArgumentException::class.java)
         assertThatThrownBy { draft.copy(target = 2).validate() }.isInstanceOf(IllegalArgumentException::class.java)
     }
