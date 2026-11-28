@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: challenge-service
+  datasource:
+    url: ${CHALLENGE_DB_URL}
+    username: ${CHALLENGE_DB_USER}
+    password: ${CHALLENGE_DB_PASSWORD}
+  kafka:
+    bootstrap-servers: ${CHALLENGE_KAFKA_BOOTSTRAP_SERVERS}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      acks: all
+      properties:
+        enable.idempotence: true
+        delivery.timeout.ms: 10000
+        request.timeout.ms: 5000
+        max.block.ms: 5000
+
+challenge:
+  jwt:
+    issuer: ${CHALLENGE_JWT_ISSUER}
+    jwks: ${CHALLENGE_JWT_JWKS_URI}

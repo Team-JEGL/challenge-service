@@ -1,0 +1,11 @@
+complexity:
+  LongParameterList:
+    ignoreDataClasses: true
+    constructorThreshold: 8
+style:
+  MagicNumber:
+    ignoreAnnotated: ['Test']
+    ignorePropertyDeclaration: true
+    ignoreLocalVariableDeclaration: true
+    ignoreNamedArgument: true
+    ignoreNumbers: ['-1', '0', '1', '2', '3', '16', '20', '25', '32', '60', '100', '512', '2000', '201', '400', '401', '403', '404', '409', '422', '500']
