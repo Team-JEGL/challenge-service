@@ -168,7 +168,13 @@ class ChallengeIntegrationTest {
         assertThat(envelope.path("specversion").asText()).isEqualTo("1.0")
         assertThat(envelope.path("partitionkey").asText()).isEqualTo(participation.participationId.toString())
         assertThat(envelope.path("causationid").asText()).isEqualTo(last.eventId.toString())
-        assertThat(data.path("rewards").path(0).path("amount").asInt()).isEqualTo(7)
+        assertThat(
+            data
+                .path("rewards")
+                .path(0)
+                .path("amount")
+                .asInt(),
+        ).isEqualTo(7)
     }
 
     private fun receiveCompletion(key: String): JsonNode =
