@@ -16,8 +16,10 @@ import java.util.UUID
 @RestControllerAdvice
 class ProblemAdvice {
     @ExceptionHandler(ChallengeFailure::class)
-    fun failed(error: ChallengeFailure, request: HttpServletRequest): ResponseEntity<Map<String, Any>> =
-        response(request, error.failure.status, error.failure.name)
+    fun failed(
+        error: ChallengeFailure,
+        request: HttpServletRequest,
+    ): ResponseEntity<Map<String, Any>> = response(request, error.failure.status, error.failure.name)
 
     @ExceptionHandler(
         IllegalArgumentException::class,
@@ -28,15 +30,26 @@ class ProblemAdvice {
     )
     fun invalid(request: HttpServletRequest): ResponseEntity<Map<String, Any>> = response(request, 400, "VALIDATION_FAILED")
 
-    private fun response(request: HttpServletRequest, status: Int, code: String): ResponseEntity<Map<String, Any>> =
+    private fun response(
+        request: HttpServletRequest,
+        status: Int,
+        code: String,
+    ): ResponseEntity<Map<String, Any>> =
         ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem(request, status, code))
 }
 
 private val traceparentPattern = Regex("00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}")
 
-fun problem(request: HttpServletRequest, status: Int, code: String): Map<String, Any> {
+fun problem(
+    request: HttpServletRequest,
+    status: Int,
+    code: String,
+): Map<String, Any> {
     val traceId =
-        traceparentPattern.matchEntire(request.getHeader("traceparent").orEmpty())?.groupValues?.get(1)
+        traceparentPattern
+            .matchEntire(request.getHeader("traceparent").orEmpty())
+            ?.groupValues
+            ?.get(1)
             ?.takeUnless { it.all { digit -> digit == '0' } } ?: UUID.randomUUID().toString().replace("-", "")
     val words = code.lowercase(Locale.ROOT).split('_')
     return mapOf(

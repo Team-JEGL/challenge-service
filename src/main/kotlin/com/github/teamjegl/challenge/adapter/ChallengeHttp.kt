@@ -51,7 +51,9 @@ class ChallengeHttp(
     }
 
     @GetMapping("/challenges/{challengeId}")
-    fun get(@PathVariable challengeId: String): Map<String, Any?> = challengeJson(service.publicChallenge(parseId(challengeId)))
+    fun get(
+        @PathVariable challengeId: String,
+    ): Map<String, Any?> = challengeJson(service.publicChallenge(parseId(challengeId)))
 
     @PostMapping("/challenges")
     fun create(
@@ -107,8 +109,8 @@ class ChallengeHttp(
     }
 }
 
-private fun parseId(value: String): UUID {
-    require(isUuid7(value))
+private fun parseId(value: String?): UUID {
+    require(value != null && isUuid7(value))
     return UUID.fromString(value)
 }
 
@@ -132,11 +134,12 @@ private fun challengeJson(challenge: Challenge): Map<String, Any?> {
         "type" to definition.type,
         "participationMode" to definition.participationMode,
         "progressMode" to definition.progressMode,
-        "period" to mapOf(
-            "kind" to definition.period.kind,
-            "startsAt" to definition.period.startsAt.iso(),
-            "endsAt" to definition.period.endsAt.iso(),
-        ),
+        "period" to
+            mapOf(
+                "kind" to definition.period.kind,
+                "startsAt" to definition.period.startsAt.iso(),
+                "endsAt" to definition.period.endsAt.iso(),
+            ),
         "target" to definition.target,
         "recurrence" to definition.recurrence,
         "rewards" to definition.rewards.map(::rewardJson),
@@ -146,7 +149,10 @@ private fun challengeJson(challenge: Challenge): Map<String, Any?> {
     )
 }
 
-private fun participationJson(participation: Participation, status: ParticipationStatus): Map<String, Any?> =
+private fun participationJson(
+    participation: Participation,
+    status: ParticipationStatus,
+): Map<String, Any?> =
     mapOf(
         "participationId" to participation.participationId,
         "challengeId" to participation.challengeId,

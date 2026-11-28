@@ -81,7 +81,8 @@ class ChallengeIntegrationTest {
         val user = id()
         val userToken = token(user)
         val createKey = id()
-        val draft = """
+        val draft =
+            """
             {
               "title":"HTTP test","description":"","type":"COMPLETION","participationMode":"MANUAL",
               "progressMode":"MANUAL","period":{"kind":"ALWAYS","startsAt":null,"endsAt":null},"rewards":[]
@@ -117,12 +118,13 @@ class ChallengeIntegrationTest {
     @Test
     fun `signed mock issuer tokens enforce audience issuer expiry scope and MFA`() {
         val user = id()
-        val invalid = listOf(
-            token(user, audience = "another-service"),
-            token(user, issuer = "https://untrusted.invalid"),
-            token(user, active = false),
-            token(user, stringAudience = true),
-        )
+        val invalid =
+            listOf(
+                token(user, audience = "another-service"),
+                token(user, issuer = "https://untrusted.invalid"),
+                token(user, active = false),
+                token(user, stringAudience = true),
+            )
         assertThat(request("GET", "/participations").statusCode()).isEqualTo(401)
         invalid.forEach { jwt ->
             val response = request("GET", "/participations", jwt)
@@ -174,17 +176,31 @@ class ChallengeIntegrationTest {
             val deadline = Instant.now().plusSeconds(20)
             var matching = emptyList<String>()
             while (matching.isEmpty() && Instant.now() < deadline) {
-                matching = consumer.poll(Duration.ofMillis(500)).filter { it.key() == participation.participationId.toString() }.map {
-                    assertThat(it.headers().lastHeader("content-type").value().decodeToString()).startsWith("application/cloudevents+json")
-                    it.value()
-                }
+                matching =
+                    consumer.poll(Duration.ofMillis(500)).filter { it.key() == participation.participationId.toString() }.map {
+                        assertThat(
+                            it
+                                .headers()
+                                .lastHeader("content-type")
+                                .value()
+                                .decodeToString(),
+                        ).startsWith("application/cloudevents+json")
+                        it.value()
+                    }
             }
             assertThat(matching).hasSize(1)
             val envelope = json.readTree(matching.single())
             assertThat(envelope.path("specversion").asText()).isEqualTo("1.0")
             assertThat(envelope.path("partitionkey").asText()).isEqualTo(participation.participationId.toString())
             assertThat(envelope.path("causationid").asText()).isEqualTo(last.eventId.toString())
-            assertThat(envelope.path("data").path("rewards").path(0).path("amount").asInt()).isEqualTo(7)
+            assertThat(
+                envelope
+                    .path("data")
+                    .path("rewards")
+                    .path(0)
+                    .path("amount")
+                    .asInt(),
+            ).isEqualTo(7)
         }
     }
 
@@ -203,14 +219,15 @@ class ChallengeIntegrationTest {
         val participation = service.join(user, id(), challenge)
         val pool = Executors.newFixedThreadPool(2)
         try {
-            val attempt = Callable {
-                try {
-                    service.complete(user, id(), participation.participationId)
-                    "completed"
-                } catch (error: ChallengeFailure) {
-                    error.failure.name
+            val attempt =
+                Callable {
+                    try {
+                        service.complete(user, id(), participation.participationId)
+                        "completed"
+                    } catch (error: ChallengeFailure) {
+                        error.failure.name
+                    }
                 }
-            }
             val first = pool.submit(attempt)
             val second = pool.submit(attempt)
             assertThat(listOf(first.get(10, TimeUnit.SECONDS), second.get(10, TimeUnit.SECONDS)))
@@ -222,11 +239,56 @@ class ChallengeIntegrationTest {
         }
     }
 
-    private fun count(table: String, participation: UUID): Long =
-        jdbc.sql("select count(*) from $table where participation_id = ?").param(participation).query(Long::class.javaObjectType).single()
+    @Test
+    fun `rolled back completion leaves neither progress nor outbox and can be retried`() {
+        val user = id()
+        val definition =
+            cumulative().copy(
+                type = ChallengeType.COMPLETION,
+                participationMode = ParticipationMode.MANUAL,
+                progressMode = ProgressMode.MANUAL,
+                target = null,
+                rewards = emptyList(),
+            )
+        val challenge = published(user, definition)
+        val participation = service.join(user, id(), challenge)
+        val key = id()
+        tx.executeWithoutResult { status ->
+            service.complete(user, key, participation.participationId)
+            status.setRollbackOnly()
+        }
+        assertThat(count("completion", participation.participationId)).isZero()
+        assertThat(count("completion_outbox", participation.participationId)).isZero()
+        service.complete(user, key, participation.participationId)
+        assertThat(count("completion", participation.participationId)).isEqualTo(1L)
+        assertThat(count("completion_outbox", participation.participationId)).isEqualTo(1L)
 
-    private fun published(user: UUID, definition: Definition): UUID =
-        service.create(user, id(), definition).challengeId.also { assertThat(service.publish(it)).isTrue() }
+        service.join(user, id(), published(user, definition))
+        val access = token(user)
+        val first = json.readTree(request("GET", "/participations?limit=1", access).body())
+        assertThat(first.path("hasNext").asBoolean()).isTrue()
+        val cursor = first.path("nextCursor").asText()
+        val second = json.readTree(request("GET", "/participations?limit=1&cursor=$cursor", access).body())
+        assertThat(second.path("hasNext").asBoolean()).isFalse()
+        assertThat(second.path("items").path(0)).isNotEqualTo(first.path("items").path(0))
+        assertThat(request("GET", "/participations?cursor=$cursor", token(id())).statusCode()).isEqualTo(400)
+    }
+
+
+    private fun count(
+        table: String,
+        participation: UUID,
+    ): Long =
+        jdbc
+            .sql("select count(*) from $table where participation_id = ?")
+            .param(participation)
+            .query(Long::class.javaObjectType)
+            .single()
+
+    private fun published(
+        user: UUID,
+        definition: Definition,
+    ): UUID = service.create(user, id(), definition).challengeId.also { assertThat(service.publish(it)).isTrue() }
 
     private fun cumulative(): Definition =
         Definition(
@@ -241,7 +303,13 @@ class ChallengeIntegrationTest {
             listOf(Reward(RewardKind.EXPERIENCE, amount = 7)),
         )
 
-    private fun request(method: String, path: String, jwt: String? = null, key: UUID? = null, body: String? = null): HttpResponse<String> {
+    private fun request(
+        method: String,
+        path: String,
+        jwt: String? = null,
+        key: UUID? = null,
+        body: String? = null,
+    ): HttpResponse<String> {
         val builder = HttpRequest.newBuilder(URI.create("http://localhost:$port/api/v1$path")).timeout(Duration.ofSeconds(10))
         jwt?.let { builder.header("Authorization", "Bearer $it") }
         key?.let { builder.header("Idempotency-Key", it.toString()) }
@@ -261,7 +329,8 @@ class ChallengeIntegrationTest {
     ): String {
         val now = Instant.now()
         val claims =
-            JWTClaimsSet.Builder()
+            JWTClaimsSet
+                .Builder()
                 .issuer(issuer)
                 .subject(user.toString())
                 .audience(listOf(audience, "web-bff"))
@@ -275,11 +344,18 @@ class ChallengeIntegrationTest {
                 .claim("auth_time", now.epochSecond)
                 .claim("amr", listOf(if (mfa) "mfa" else "pwd"))
                 .build()
-        val header = JWSHeader.Builder(JWSAlgorithm.RS256).keyID(keyPair.keyID).type(JOSEObjectType("at+jwt")).build()
+        val header =
+            JWSHeader
+                .Builder(JWSAlgorithm.RS256)
+                .keyID(keyPair.keyID)
+                .type(JOSEObjectType("at+jwt"))
+                .build()
         if (stringAudience) {
             val raw = claims.toJSONObject().apply { put("aud", audience) }
-            return com.nimbusds.jose.JWSObject(header, com.nimbusds.jose.Payload(raw))
-                .also { it.sign(RSASSASigner(keyPair)) }.serialize()
+            return com.nimbusds.jose
+                .JWSObject(header, com.nimbusds.jose.Payload(raw))
+                .also { it.sign(RSASSASigner(keyPair)) }
+                .serialize()
         }
         return SignedJWT(header, claims).also { it.sign(RSASSASigner(keyPair)) }.serialize()
     }

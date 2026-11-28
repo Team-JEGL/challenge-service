@@ -19,17 +19,25 @@ import java.time.Clock
 @EnableScheduling
 class ChallengeApplication {
     @Bean
-    fun store(jdbc: JdbcClient, tx: TransactionTemplate, json: ObjectMapper): ChallengeStore = JdbcChallengeStore(jdbc, tx, json)
+    fun store(
+        jdbc: JdbcClient,
+        tx: TransactionTemplate,
+        json: ObjectMapper,
+    ): ChallengeStore = JdbcChallengeStore(jdbc, tx, json)
 
     @Bean
     fun challengeService(store: ChallengeStore): ChallengeService = ChallengeService(store, Clock.systemUTC())
 
     @Bean
     @ConditionalOnProperty(name = ["challenge.outbox.enabled"], havingValue = "true", matchIfMissing = true)
-    fun completionRelay(jdbc: JdbcClient, tx: TransactionTemplate, kafka: KafkaTemplate<String, String>): CompletionRelay =
-        CompletionRelay(jdbc, tx, kafka)
+    fun completionRelay(
+        jdbc: JdbcClient,
+        tx: TransactionTemplate,
+        kafka: KafkaTemplate<String, String>,
+    ): CompletionRelay = CompletionRelay(jdbc, tx, kafka)
 }
 
+@Suppress("SpreadOperator")
 fun main(args: Array<String>) {
     runApplication<ChallengeApplication>(*args)
 }

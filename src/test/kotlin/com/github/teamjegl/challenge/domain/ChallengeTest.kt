@@ -28,8 +28,18 @@ class ChallengeTest {
 
     @Test
     fun `definition validates type and settings`() {
-        val draft = Definition("Title", "", ChallengeType.COMPLETION, ParticipationMode.MANUAL, ProgressMode.MANUAL,
-            Period(PeriodKind.ALWAYS, null, null), null, null, emptyList())
+        val draft =
+            Definition(
+                "Title",
+                "",
+                ChallengeType.COMPLETION,
+                ParticipationMode.MANUAL,
+                ProgressMode.MANUAL,
+                Period(PeriodKind.ALWAYS, null, null),
+                null,
+                null,
+                emptyList(),
+            )
 
         draft.validate()
         draft.copy(type = ChallengeType.CUMULATIVE, target = 2).validate()

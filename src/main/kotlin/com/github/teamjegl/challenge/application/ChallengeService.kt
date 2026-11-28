@@ -75,7 +75,11 @@ data class HistoryQuery(
 interface ChallengeStore {
     fun <T : Any> transaction(block: () -> T): T
 
-    fun <T : Any> idempotent(request: WriteRequest, type: Class<T>, block: () -> T): T
+    fun <T : Any> idempotent(
+        request: WriteRequest,
+        type: Class<T>,
+        block: () -> T,
+    ): T
 
     fun challenge(id: UUID): Challenge?
 
@@ -83,9 +87,15 @@ interface ChallengeStore {
 
     fun insert(challenge: Challenge)
 
-    fun publish(id: UUID, now: Instant): Boolean
+    fun publish(
+        id: UUID,
+        now: Instant,
+    ): Boolean
 
-    fun participation(id: UUID, userId: UUID): Participation?
+    fun participation(
+        id: UUID,
+        userId: UUID,
+    ): Participation?
 
     fun history(query: HistoryQuery): List<Pair<Participation, Challenge>>
 
@@ -93,23 +103,34 @@ interface ChallengeStore {
 
     fun save(participation: Participation)
 
-    fun record(event: CompletionEvent, cycle: LocalDate?)
+    fun record(
+        event: CompletionEvent,
+        cycle: LocalDate?,
+    )
 
-    fun acceptEvent(event: SystemProgress, now: Instant): Boolean
+    fun acceptEvent(
+        event: SystemProgress,
+        now: Instant,
+    ): Boolean
 }
 
 class ChallengeService(
     private val store: ChallengeStore,
     private val clock: Clock,
 ) {
-    fun create(user: UUID, key: UUID, definition: Definition): Challenge {
+    fun create(
+        user: UUID,
+        key: UUID,
+        definition: Definition,
+    ): Challenge {
         definition.validate()
-        return store.idempotent(WriteRequest(user, key, "create"), Challenge::class.java) {
-            val now = now()
-            Challenge(uuid7(now), 1, definition, ChallengeStatus.DRAFT, now, now).also(store::insert)
-        }.also {
-            if (it.definition != definition) throw ChallengeFailure(Failure.IDEMPOTENCY_KEY_MISMATCH)
-        }
+        return store
+            .idempotent(WriteRequest(user, key, "create"), Challenge::class.java) {
+                val now = now()
+                Challenge(uuid7(now), 1, definition, ChallengeStatus.DRAFT, now, now).also(store::insert)
+            }.also {
+                if (it.definition != definition) throw ChallengeFailure(Failure.IDEMPOTENCY_KEY_MISMATCH)
+            }
     }
 
     // Trusted application port. HTTP publication remains outside the draft contract.
@@ -125,7 +146,11 @@ class ChallengeService(
 
     fun now(): Instant = clock.instant().truncatedTo(ChronoUnit.MILLIS)
 
-    fun join(user: UUID, key: UUID, challengeId: UUID): Participation =
+    fun join(
+        user: UUID,
+        key: UUID,
+        challengeId: UUID,
+    ): Participation =
         store.idempotent(WriteRequest(user, key, "join/$challengeId"), Participation::class.java) {
             val now = now()
             val challenge = openChallenge(challengeId, now)
@@ -138,7 +163,11 @@ class ChallengeService(
             candidate
         }
 
-    fun complete(user: UUID, key: UUID, participationId: UUID): Completion =
+    fun complete(
+        user: UUID,
+        key: UUID,
+        participationId: UUID,
+    ): Completion =
         store.idempotent(WriteRequest(user, key, "complete/$participationId"), Completion::class.java) {
             val participation =
                 store.participation(participationId, user)
@@ -173,7 +202,10 @@ class ChallengeService(
         }
 
     // A trusted trigger can enroll a user in an automatic challenge with manual completion.
-    fun enroll(challengeId: UUID, user: UUID): Participation =
+    fun enroll(
+        challengeId: UUID,
+        user: UUID,
+    ): Participation =
         store.transaction {
             val now = now()
             val challenge = openChallenge(challengeId, now)
@@ -183,20 +215,30 @@ class ChallengeService(
             store.findOrJoin(newParticipation(challenge, user, now))
         }
 
-    private fun openChallenge(id: UUID, now: Instant): Challenge =
+    private fun openChallenge(
+        id: UUID,
+        now: Instant,
+    ): Challenge =
         publicChallenge(id).also {
             if (it.status != ChallengeStatus.PUBLISHED || !it.definition.period.contains(now)) {
                 throw ChallengeFailure(Failure.CHALLENGE_NOT_OPEN)
             }
         }
 
-    private fun checkMode(challenge: Challenge, mode: ProgressMode) {
+    private fun checkMode(
+        challenge: Challenge,
+        mode: ProgressMode,
+    ) {
         if (challenge.definition.progressMode != mode) {
             throw ChallengeFailure(Failure.CHALLENGE_COMPLETION_NOT_ALLOWED)
         }
     }
 
-    private fun newParticipation(challenge: Challenge, user: UUID, now: Instant): Participation =
+    private fun newParticipation(
+        challenge: Challenge,
+        user: UUID,
+        now: Instant,
+    ): Participation =
         Participation(uuid7(now), challenge.challengeId, user, challenge.definition.target?.let { Progress(0, it) }, 0, now, null)
 
     private fun advance(
@@ -209,9 +251,10 @@ class ChallengeService(
         if (participation.status(challenge, now) == ParticipationStatus.COMPLETED) {
             throw ChallengeFailure(Failure.CHALLENGE_ALREADY_COMPLETED)
         }
-        val progress = participation.progress?.let {
-            it.copy(current = minOf(it.target.toLong(), it.current.toLong() + increment).toInt())
-        }
+        val progress =
+            participation.progress?.let {
+                it.copy(current = minOf(it.target.toLong(), it.current.toLong() + increment).toInt())
+            }
         if (progress != null && progress.current < progress.target) {
             store.save(participation.copy(progress = progress))
             return null

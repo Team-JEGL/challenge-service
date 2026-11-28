@@ -20,15 +20,19 @@ enum class ParticipationStatus { ACTIVE, COMPLETED, EXPIRED }
 
 enum class RewardKind { EXPERIENCE, POINT, BADGE }
 
+private const val MAX_TIMESTAMP = 0xFFFF_FFFF_FFFFL
+private const val VERSION_BITS = 0x7000L
+private const val RANDOM_MASK = 0xFFFL
+
 private val uuidPattern = Regex("^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
 
 fun isUuid7(value: String): Boolean = uuidPattern.matches(value)
 
 fun uuid7(now: Instant): UUID {
     val timestamp = now.toEpochMilli()
-    require(timestamp in 0..0xFFFF_FFFF_FFFFL)
+    require(timestamp in 0..MAX_TIMESTAMP)
     val random = UUID.randomUUID()
-    return UUID((timestamp shl 16) or 0x7000L or (random.mostSignificantBits and 0xFFFL), random.leastSignificantBits)
+    return UUID((timestamp shl 16) or VERSION_BITS or (random.mostSignificantBits and RANDOM_MASK), random.leastSignificantBits)
 }
 
 data class Period(
@@ -43,8 +47,7 @@ data class Period(
         }
     }
 
-    fun contains(now: Instant): Boolean =
-        kind == PeriodKind.ALWAYS || (now >= requireNotNull(startsAt) && now < requireNotNull(endsAt))
+    fun contains(now: Instant): Boolean = kind == PeriodKind.ALWAYS || (now >= requireNotNull(startsAt) && now < requireNotNull(endsAt))
 }
 
 data class Recurrence(
@@ -117,13 +120,20 @@ data class Participation(
     val joinedAt: Instant,
     val lastCompletedAt: Instant?,
 ) {
-    fun status(challenge: Challenge, now: Instant): ParticipationStatus =
+    fun status(
+        challenge: Challenge,
+        now: Instant,
+    ): ParticipationStatus =
         when {
             lastCompletedAt != null && challenge.definition.recurrence == null -> ParticipationStatus.COMPLETED
+
             challenge.status == ChallengeStatus.CLOSED ||
-                challenge.definition.period.endsAt?.let { now >= it } == true -> ParticipationStatus.EXPIRED
+                challenge.definition.period.endsAt
+                    ?.let { now >= it } == true -> ParticipationStatus.EXPIRED
+
             lastCompletedAt != null && challenge.definition.recurrence?.cycle(lastCompletedAt) ==
                 challenge.definition.recurrence?.cycle(now) -> ParticipationStatus.COMPLETED
+
             else -> ParticipationStatus.ACTIVE
         }
 }

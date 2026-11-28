@@ -39,7 +39,12 @@ class Security {
         @Value("\${challenge.jwt.jwks}") jwks: String,
         json: ObjectMapper,
     ): JwtDecoder {
-        val decoder = NimbusJwtDecoder.withJwkSetUri(jwks).validateType(false).jwsAlgorithm(SignatureAlgorithm.RS256).build()
+        val decoder =
+            NimbusJwtDecoder
+                .withJwkSetUri(jwks)
+                .validateType(false)
+                .jwsAlgorithm(SignatureAlgorithm.RS256)
+                .build()
         val base = JwtValidators.createDefaultWithIssuer(issuer)
         decoder.setJwtValidator { jwt ->
             val result = base.validate(jwt)
@@ -59,20 +64,28 @@ class Security {
     }
 
     @Bean
-    fun filterChain(http: HttpSecurity, json: ObjectMapper): SecurityFilterChain {
+    fun filterChain(
+        http: HttpSecurity,
+        json: ObjectMapper,
+    ): SecurityFilterChain {
         val entry = BearerTokenAuthenticationEntryPoint()
         val denied = BearerTokenAccessDeniedHandler()
-        http.csrf { it.disable() }
+        http
+            .csrf { it.disable() }
             .sessionManagement { it.sessionCreationPolicy(SessionCreationPolicy.STATELESS) }
             .authorizeHttpRequests {
-                it.requestMatchers(HttpMethod.GET, "/api/v1/challenges", "/api/v1/challenges/*").permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/v1/challenges").access(userScope(MANAGE))
-                    .requestMatchers(HttpMethod.GET, "/api/v1/participations").access(userScope(READ))
+                it
+                    .requestMatchers(HttpMethod.GET, "/api/v1/challenges", "/api/v1/challenges/*")
+                    .permitAll()
+                    .requestMatchers(HttpMethod.POST, "/api/v1/challenges")
+                    .access(userScope(MANAGE))
+                    .requestMatchers(HttpMethod.GET, "/api/v1/participations")
+                    .access(userScope(READ))
                     .requestMatchers(HttpMethod.POST, "/api/v1/challenges/*/participations", "/api/v1/participations/*/completions")
                     .access(userScope(WRITE))
-                    .anyRequest().denyAll()
-            }
-            .exceptionHandling {
+                    .anyRequest()
+                    .denyAll()
+            }.exceptionHandling {
                 it.authenticationEntryPoint { request, response, exception ->
                     entry.commence(request, response, exception)
                     writeProblem(json, request, response, "AUTH_UNAUTHENTICATED")
@@ -81,8 +94,7 @@ class Security {
                     denied.handle(request, response, exception)
                     writeProblem(json, request, response, request.getAttribute("challenge.auth.failure") as? String ?: "AUTH_FORBIDDEN")
                 }
-            }
-            .oauth2ResourceServer {
+            }.oauth2ResourceServer {
                 it.jwt { }
                 it.authenticationEntryPoint { request, response, exception ->
                     entry.commence(request, response, exception)
@@ -100,7 +112,10 @@ class Security {
             AuthorizationDecision(failure == null)
         }
 
-    private fun authorizationFailure(jwt: Jwt?, scope: String): String? {
+    private fun authorizationFailure(
+        jwt: Jwt?,
+        scope: String,
+    ): String? {
         val scopes = (jwt?.claims?.get("scope") as? String).orEmpty().split(' ')
         return when {
             scope !in scopes -> "AUTH_INSUFFICIENT_SCOPE"
@@ -116,13 +131,21 @@ class Security {
             jwt.claims["sid"] is String &&
             claimList(jwt, "roles").isNotEmpty()
 
-    private fun claimList(jwt: Jwt, name: String): List<*> = (jwt.claims[name] as? List<*>).orEmpty()
+    private fun claimList(
+        jwt: Jwt,
+        name: String,
+    ): List<*> = (jwt.claims[name] as? List<*>).orEmpty()
 
     private fun invalidToken(): OAuth2TokenValidatorResult =
         OAuth2TokenValidatorResult.failure(OAuth2Error("invalid_token", "Token claims are invalid", null))
 }
 
-private fun writeProblem(json: ObjectMapper, request: HttpServletRequest, response: HttpServletResponse, code: String) {
+private fun writeProblem(
+    json: ObjectMapper,
+    request: HttpServletRequest,
+    response: HttpServletResponse,
+    code: String,
+) {
     response.contentType = "application/problem+json"
     json.writeValue(response.outputStream, problem(request, response.status, code))
 }

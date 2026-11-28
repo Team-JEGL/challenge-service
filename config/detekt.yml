@@ -2,7 +2,14 @@ complexity:
   LongParameterList:
     ignoreDataClasses: true
     constructorThreshold: 8
+    functionThreshold: 7
+  TooManyFunctions:
+    ignorePrivate: true
+    ignoreOverridden: true
+    thresholdInInterfaces: 13
 style:
+  MaxLineLength:
+    maxLineLength: 140
   MagicNumber:
     ignoreAnnotated: ['Test']
     ignorePropertyDeclaration: true

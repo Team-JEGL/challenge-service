@@ -12,6 +12,7 @@ import java.util.UUID
 import java.util.concurrent.TimeUnit
 
 const val COMPLETION_TOPIC = "challenge.participation.events"
+private const val ACK_TIMEOUT_SECONDS = 10L
 private const val EVENT_TYPE = "challenge.participation.completed.v1"
 
 fun rewardJson(reward: Reward): Map<String, Any> =
@@ -46,7 +47,9 @@ fun completionEnvelope(event: CompletionEvent): Map<String, Any> {
                 "completionSequence" to completion.completionSequence,
                 "progressMode" to event.challenge.definition.progressMode.name,
                 "completedAt" to completion.completedAt.toString(),
-                "rewards" to event.challenge.definition.rewards.map(::rewardJson),
+                "rewards" to
+                    event.challenge.definition.rewards
+                        .map(::rewardJson),
             ),
         )
     }
@@ -61,23 +64,24 @@ class CompletionRelay(
     fun sendNext() {
         tx.executeWithoutResult {
             val row =
-                jdbc.sql(
-                    """
-                    select id, participation_id, payload from completion_outbox pending
-                    where published_at is null and not exists (
-                        select 1 from completion_outbox earlier
-                        where earlier.participation_id = pending.participation_id
-                            and earlier.sequence < pending.sequence and earlier.published_at is null
-                    )
-                    order by created_at, id limit 1 for update skip locked
-                    """.trimIndent(),
-                ).query { rs, _ ->
-                    OutboxRow(rs.getObject("id", UUID::class.java), rs.getString("participation_id"), rs.getString("payload"))
-                }.optional()
+                jdbc
+                    .sql(
+                        """
+                        select id, participation_id, payload from completion_outbox pending
+                        where published_at is null and not exists (
+                            select 1 from completion_outbox earlier
+                            where earlier.participation_id = pending.participation_id
+                                and earlier.sequence < pending.sequence and earlier.published_at is null
+                        )
+                        order by created_at, id limit 1 for update skip locked
+                        """.trimIndent(),
+                    ).query { rs, _ ->
+                        OutboxRow(rs.getObject("id", UUID::class.java), rs.getString("participation_id"), rs.getString("payload"))
+                    }.optional()
             row.ifPresent {
                 val record = ProducerRecord(COMPLETION_TOPIC, it.key, it.payload)
                 record.headers().add(RecordHeader("content-type", "application/cloudevents+json; charset=UTF-8".toByteArray()))
-                kafka.send(record).get(10, TimeUnit.SECONDS)
+                kafka.send(record).get(ACK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 jdbc.sql("update completion_outbox set published_at = now() where id = ?").param(it.id).update()
             }
         }
