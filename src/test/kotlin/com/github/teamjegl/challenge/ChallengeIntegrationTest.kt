@@ -79,6 +79,36 @@ class ChallengeIntegrationTest {
     private lateinit var json: ObjectMapper
 
     @Test
+    fun `recurring challenge creation is rejected while its policy is pending`() {
+        val body =
+            """
+            {
+              "title":"Recurring","description":"","type":"RECURRING","participationMode":"MANUAL",
+              "progressMode":"MANUAL","period":{"kind":"ALWAYS","startsAt":null,"endsAt":null},
+              "recurrence":{"resetLocalTime":"05:00","timeZone":"Asia/Seoul"},"rewards":[]
+            }
+            """.trimIndent()
+        val response = request("POST", "/challenges", token(id(), "challenge:manage", mfa = true), id(), body)
+        assertThat(response.statusCode()).isEqualTo(400)
+        assertThat(response.body()).contains("VALIDATION_FAILED")
+    }
+
+    @Test
+    fun `manual cumulative challenge creation is rejected`() {
+        val body =
+            """
+            {
+              "title":"Cumulative","description":"","type":"CUMULATIVE","participationMode":"MANUAL",
+              "progressMode":"MANUAL","period":{"kind":"ALWAYS","startsAt":null,"endsAt":null},"target":2,"rewards":[]
+            }
+            """.trimIndent()
+        val response = request("POST", "/challenges", token(id(), "challenge:manage", mfa = true), id(), body)
+        assertThat(response.statusCode()).isEqualTo(400)
+        assertThat(response.body()).contains("VALIDATION_FAILED")
+    }
+
+
+    @Test
     fun `public catalog hides drafts and authenticated completion is idempotent and owned`() {
         val user = id()
         val userToken = token(user)
