@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:team-jegl:contracts:platform-common:schema:cloudevent-envelope:1",
+  "title": "Team-JEGL CloudEvent envelope (CloudEvents 1.0, JSON structured mode)",
+  "description": "모든 도메인 이벤트의 공통 봉투. 생산자 계약 테스트용(엄격). 소비자는 모르는 속성을 무시해야 한다. EVENTS.md §1.",
+  "type": "object",
+  "required": ["specversion", "id", "source", "type", "subject", "time", "datacontenttype", "dataschema", "partitionkey", "data"],
+  "properties": {
+    "specversion": { "const": "1.0" },
+    "id": { "$ref": "#/$defs/uuidV7", "description": "이벤트 ID. 소비자 Inbox 중복 제거 키" },
+    "source": {
+      "type": "string",
+      "pattern": "^/(auth|user|challenge|reward|badge|notification)-service$",
+      "description": "생산 서비스. 서비스 경계와 1:1"
+    },
+    "type": {
+      "type": "string",
+      "pattern": "^(auth|user|challenge|reward|badge|notification)\\.[a-z]+(-[a-z]+)*\\.[a-z]+(-[a-z]+)*\\.v[1-9][0-9]*$",
+      "description": "<domain>.<aggregate>.<event>.v<N>"
+    },
+    "subject": {
+      "type": "string",
+      "pattern": "^[a-z]+(-[a-z]+)*/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "<aggregate-type>/<aggregate-id>"
+    },
+    "time": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$",
+      "description": "비즈니스 사건 발생 시각(UTC). Outbox 발행 시각이 아님"
+    },
+    "datacontenttype": { "const": "application/json" },
+    "dataschema": {
+      "type": "string",
+      "pattern": "^urn:team-jegl:contracts:[a-z-]+:event:[a-z.-]+\\.v[1-9][0-9]*$",
+      "description": "data 스키마의 $id"
+    },
+    "partitionkey": {
+      "$ref": "#/$defs/uuidV7",
+      "description": "CloudEvents Partitioning extension. Kafka record key와 동일해야 하며 subject의 집계 ID와 같다"
+    },
+    "traceparent": {
+      "type": "string",
+      "pattern": "^00-[0-9a-f]{32}-[0-9a-f]{16}-[0-9a-f]{2}$",
+      "description": "CloudEvents Distributed Tracing extension (W3C Trace Context)"
+    },
+    "tracestate": { "type": "string", "maxLength": 512 },
+    "correlationid": {
+      "$ref": "#/$defs/uuidV7",
+      "description": "Team-JEGL 확장. 하나의 사용자 흐름(예: 한 번의 챌린지 완료에서 파생된 모든 이벤트)을 묶는 ID. 최초 이벤트 id를 사용"
+    },
+    "causationid": {
+      "$ref": "#/$defs/uuidV7",
+      "description": "Team-JEGL 확장. 이 이벤트를 직접 유발한 이벤트의 id. 보상 순환 탐지에 사용"
+    },
+    "data": { "type": "object" }
+  },
+  "additionalProperties": false,
+  "$defs": {
+    "uuidV7": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    }
+  }
+}

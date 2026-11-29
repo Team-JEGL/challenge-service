@@ -1,0 +1,152 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:team-jegl:contracts:challenge-service:event:challenge.participation.completed.v1",
+  "title": "challenge.participation.completed.v1 — 챌린지 완료됨",
+  "description": "참여가 완료 조건을 충족함. rewards는 완료 시점 챌린지 정의(challengeVersion)의 보상 스냅샷이며 지급 주체는 reward-service(XP·포인트)와 badge-service(배지)다. 보상 수량은 관리자가 챌린지별로 설정한 값이며 계약이 정하지 않는다(D-B03).",
+  "x-topic": "challenge.participation.events",
+  "x-producer": "challenge-service",
+  "x-consumers": [
+    "reward-service",
+    "badge-service",
+    "notification-service",
+    "user-service"
+  ],
+  "x-partition-key": "/data/participationId",
+  "allOf": [
+    {
+      "$ref": "urn:team-jegl:contracts:platform-common:schema:cloudevent-envelope:1"
+    }
+  ],
+  "properties": {
+    "type": {
+      "const": "challenge.participation.completed.v1"
+    },
+    "source": {
+      "const": "/challenge-service"
+    },
+    "subject": {
+      "type": "string",
+      "pattern": "^participation/[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    },
+    "dataschema": {
+      "const": "urn:team-jegl:contracts:challenge-service:event:challenge.participation.completed.v1"
+    },
+    "data": {
+      "$ref": "#/$defs/data"
+    }
+  },
+  "$defs": {
+    "data": {
+      "type": "object",
+      "required": [
+        "participationId",
+        "challengeId",
+        "challengeVersion",
+        "userId",
+        "completionId",
+        "completionSequence",
+        "progressMode",
+        "completedAt",
+        "rewards"
+      ],
+      "properties": {
+        "participationId": {
+          "$ref": "#/$defs/uuidV7"
+        },
+        "challengeId": {
+          "$ref": "#/$defs/uuidV7"
+        },
+        "challengeVersion": {
+          "type": "integer",
+          "minimum": 1
+        },
+        "userId": {
+          "$ref": "#/$defs/uuidV7"
+        },
+        "completionId": {
+          "$ref": "#/$defs/uuidV7",
+          "description": "완료 1건의 ID. 보상 멱등 키(source.id)로 사용"
+        },
+        "completionSequence": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "같은 참여의 몇 번째 완료인지. 완료형·누적형은 항상 1"
+        },
+        "progressMode": {
+          "enum": [
+            "MANUAL",
+            "SYSTEM_EVENT"
+          ]
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "rewards": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "oneOf": [
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "amount"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "EXPERIENCE"
+                  },
+                  "amount": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "amount"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "POINT"
+                  },
+                  "amount": {
+                    "type": "integer",
+                    "minimum": 1
+                  }
+                },
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "required": [
+                  "kind",
+                  "badgeId"
+                ],
+                "properties": {
+                  "kind": {
+                    "const": "BADGE"
+                  },
+                  "badgeId": {
+                    "$ref": "#/$defs/uuidV7"
+                  }
+                },
+                "additionalProperties": false
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": false
+    },
+    "uuidV7": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+    }
+  }
+}
