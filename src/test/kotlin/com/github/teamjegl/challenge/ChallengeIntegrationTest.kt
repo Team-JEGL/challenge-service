@@ -88,6 +88,21 @@ class ChallengeIntegrationTest {
     }
 
     @Test
+    fun `unauthenticated form PUT is rejected`() {
+        val request =
+            HttpRequest
+                .newBuilder(URI.create("http://localhost:$port/api/v1/challenges"))
+                .timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .PUT(HttpRequest.BodyPublishers.ofString("value=" + "a".repeat(64 * 1024)))
+                .build()
+
+        val response = client.send(request, HttpResponse.BodyHandlers.discarding())
+
+        assertThat(response.statusCode()).isEqualTo(401)
+    }
+
+    @Test
     fun `recurring challenge creation is rejected while its policy is pending`() {
         val body =
             """
