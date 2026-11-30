@@ -34,11 +34,13 @@ import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
 import org.springframework.boot.test.web.server.LocalServerPort
+import org.springframework.context.ApplicationContext
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.kafka.core.KafkaTemplate
 import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.support.TransactionTemplate
+import org.springframework.web.filter.FormContentFilter
 import org.testcontainers.kafka.KafkaContainer
 import org.testcontainers.postgresql.PostgreSQLContainer
 import org.testcontainers.utility.DockerImageName
@@ -76,6 +78,29 @@ class ChallengeIntegrationTest {
 
     @Autowired
     private lateinit var json: ObjectMapper
+
+    @Autowired
+    private lateinit var context: ApplicationContext
+
+    @Test
+    fun `MVC form content filter is disabled`() {
+        assertThat(context.getBeansOfType(FormContentFilter::class.java)).isEmpty()
+    }
+
+    @Test
+    fun `unauthenticated form PUT is rejected`() {
+        val request =
+            HttpRequest
+                .newBuilder(URI.create("http://localhost:$port/api/v1/challenges"))
+                .timeout(Duration.ofSeconds(5))
+                .header("Content-Type", "application/x-www-form-urlencoded")
+                .PUT(HttpRequest.BodyPublishers.ofString("value=" + "a".repeat(64 * 1024)))
+                .build()
+
+        val response = client.send(request, HttpResponse.BodyHandlers.discarding())
+
+        assertThat(response.statusCode()).isEqualTo(401)
+    }
 
     @Test
     fun `recurring challenge creation is rejected while its policy is pending`() {

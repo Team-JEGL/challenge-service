@@ -1,6 +1,10 @@
 spring:
   application:
     name: challenge-service
+  mvc:
+    formcontent:
+      filter:
+        enabled: false
   datasource:
     url: ${CHALLENGE_DB_URL}
     username: ${CHALLENGE_DB_USER}
