@@ -110,6 +110,7 @@ interface ChallengeStore {
     ): Boolean
 }
 
+@Suppress("TooManyFunctions") // Keep the trusted application ports alongside the HTTP use cases.
 class ChallengeService(
     private val store: ChallengeStore,
     private val clock: Clock,
@@ -129,8 +130,15 @@ class ChallengeService(
             }
     }
 
-    // Trusted application port. HTTP publication remains outside the draft contract.
     fun publish(id: UUID): Boolean = store.transaction { store.publish(id, now()) }
+
+    fun publishDraft(id: UUID): Challenge =
+        store.transaction {
+            store.publish(id, now())
+            val challenge = store.challenge(id) ?: throw ChallengeFailure(Failure.CHALLENGE_NOT_FOUND)
+            if (challenge.status != ChallengeStatus.PUBLISHED) throw ChallengeFailure(Failure.CHALLENGE_NOT_OPEN)
+            challenge
+        }
 
     fun publicChallenge(id: UUID): Challenge =
         store.challenge(id)?.takeIf { it.status != ChallengeStatus.DRAFT }
@@ -175,27 +183,43 @@ class ChallengeService(
                 ?: error("Direct completion must reach the target")
         }
 
+    fun submitProgress(
+        actor: UUID,
+        key: UUID,
+        challengeId: UUID,
+        userId: UUID,
+        increment: Int,
+    ) {
+        store.idempotent(WriteRequest(actor, key, "progress/$challengeId/$userId/$increment"), Boolean::class.javaObjectType) {
+            applyProgress(SystemProgress(uuid7(now()), challengeId, userId, increment))
+            true
+        }
+    }
+
     // Inbound adapters must route only events that are approved for the selected challenge.
     fun progress(event: SystemProgress): Unit =
         store.transaction {
-            require(event.increment > 0)
-            val now = now()
-            val challenge = openChallenge(event.challengeId, now)
-            checkMode(challenge, ProgressMode.SYSTEM_EVENT)
-            if (store.acceptEvent(event, now)) {
-                val candidate = newParticipation(challenge, event.userId, now)
-                val participation = store.findOrJoin(candidate)
-                if (participation.participationId == candidate.participationId &&
-                    challenge.definition.participationMode == ParticipationMode.MANUAL
-                ) {
-                    throw ChallengeFailure(Failure.PARTICIPATION_NOT_FOUND)
-                }
-                if (participation.status(challenge, now) == ParticipationStatus.ACTIVE) {
-                    advance(challenge, participation, event.increment, now, event.eventId)
-                }
-            }
-            Unit
+            applyProgress(event)
         }
+
+    private fun applyProgress(event: SystemProgress) {
+        require(event.increment > 0)
+        val now = now()
+        val challenge = openChallenge(event.challengeId, now)
+        checkMode(challenge, ProgressMode.SYSTEM_EVENT)
+        if (store.acceptEvent(event, now)) {
+            val candidate = newParticipation(challenge, event.userId, now)
+            val participation = store.findOrJoin(candidate)
+            if (participation.participationId == candidate.participationId &&
+                challenge.definition.participationMode == ParticipationMode.MANUAL
+            ) {
+                throw ChallengeFailure(Failure.PARTICIPATION_NOT_FOUND)
+            }
+            if (participation.status(challenge, now) == ParticipationStatus.ACTIVE) {
+                advance(challenge, participation, event.increment, now, event.eventId)
+            }
+        }
+    }
 
     // A trusted trigger can enroll a user in an automatic challenge with manual completion.
     fun enroll(

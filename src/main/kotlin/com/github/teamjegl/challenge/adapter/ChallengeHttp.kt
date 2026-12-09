@@ -25,6 +25,7 @@ import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.ResponseStatus
 import org.springframework.web.bind.annotation.RestController
+import tools.jackson.databind.JsonNode
 import java.net.URI
 import java.time.Instant
 import java.util.Base64
@@ -74,6 +75,25 @@ class ChallengeHttp(
     ): Map<String, Any?> {
         val participation = service.join(parseId(jwt.subject), parseId(key), parseId(challengeId))
         return participationJson(participation, ParticipationStatus.ACTIVE)
+    }
+
+    @PostMapping("/challenges/{challengeId}/publish")
+    fun publish(
+        @PathVariable challengeId: String,
+    ): Map<String, Any?> = challengeJson(service.publishDraft(parseId(challengeId)))
+
+    @PostMapping("/challenges/{challengeId}/progress")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    fun progress(
+        @AuthenticationPrincipal jwt: Jwt,
+        @RequestHeader("Idempotency-Key") key: String,
+        @PathVariable challengeId: String,
+        @RequestBody body: JsonNode,
+    ) {
+        val user = body.path("userId")
+        val increment = body.path("increment")
+        require(user.isString && increment.isIntegralNumber && increment.canConvertToInt())
+        service.submitProgress(parseId(jwt.subject), parseId(key), parseId(challengeId), parseId(user.stringValue()), increment.asInt())
     }
 
     @GetMapping("/participations")
