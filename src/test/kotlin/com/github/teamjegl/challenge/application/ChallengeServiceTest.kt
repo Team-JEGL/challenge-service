@@ -14,6 +14,8 @@ import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
 import org.junit.jupiter.api.Test
 import org.mockito.Mockito.mock
+import org.mockito.Mockito.never
+import org.mockito.Mockito.verify
 import org.mockito.Mockito.verifyNoInteractions
 import org.mockito.Mockito.`when`
 import java.time.Clock
@@ -39,20 +41,35 @@ class ChallengeServiceTest {
     @Test
     fun `publication returns the existing published definition on retry`() {
         val published = challenge(ChallengeStatus.PUBLISHED)
-        `when`(delegate.publish(id, now)).thenReturn(true, false)
-        `when`(delegate.challenge(id)).thenReturn(published)
+        `when`(delegate.publish(id, now)).thenReturn(true)
+        `when`(delegate.challenge(id, forUpdate = true)).thenReturn(challenge(ChallengeStatus.DRAFT), published)
 
         assertThat(service.publishDraft(id)).isEqualTo(published)
         assertThat(service.publishDraft(id)).isEqualTo(published)
+        verify(delegate).publish(id, now)
     }
 
     @Test
     fun `publication rejects a closed definition`() {
-        `when`(delegate.challenge(id)).thenReturn(challenge(ChallengeStatus.CLOSED))
+        `when`(delegate.challenge(id, forUpdate = true)).thenReturn(challenge(ChallengeStatus.CLOSED))
 
         assertThatThrownBy { service.publishDraft(id) }.isInstanceOfSatisfying(ChallengeFailure::class.java) {
             assertThat(it.failure).isEqualTo(Failure.CHALLENGE_NOT_OPEN)
         }
+    }
+
+    @Test
+    fun `publication rejects a draft at its exclusive end time`() {
+        val draft = challenge(ChallengeStatus.DRAFT)
+        val definition = draft.definition.copy(period = Period(PeriodKind.LIMITED, now.minusSeconds(1), now))
+        `when`(delegate.challenge(id, forUpdate = true)).thenReturn(draft.copy(definition = definition))
+
+        assertThatThrownBy { service.publishDraft(id) }.isInstanceOfSatisfying(ChallengeFailure::class.java) {
+            assertThat(it.failure).isEqualTo(Failure.CHALLENGE_DRAFT_EXPIRED)
+            assertThat(it.failure.status).isEqualTo(409)
+        }
+        assertThat(service.publish(id)).isFalse()
+        verify(delegate, never()).publish(id, now)
     }
 
     @Test

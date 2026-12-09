@@ -23,6 +23,7 @@ enum class Failure(
     CHALLENGE_ALREADY_JOINED(409),
     CHALLENGE_ALREADY_COMPLETED(409),
     CHALLENGE_NOT_OPEN(409),
+    CHALLENGE_DRAFT_EXPIRED(409),
     CHALLENGE_COMPLETION_NOT_ALLOWED(409),
     IDEMPOTENCY_KEY_MISMATCH(422),
     IDEMPOTENCY_REQUEST_IN_PROGRESS(409),
@@ -80,7 +81,10 @@ interface ChallengeStore {
         block: () -> T,
     ): T
 
-    fun challenge(id: UUID): Challenge?
+    fun challenge(
+        id: UUID,
+        forUpdate: Boolean = false,
+    ): Challenge?
 
     fun catalog(query: CatalogQuery): Pair<List<Challenge>, Long>
 
@@ -130,15 +134,41 @@ class ChallengeService(
             }
     }
 
-    fun publish(id: UUID): Boolean = store.transaction { store.publish(id, now()) }
+    fun publish(id: UUID): Boolean =
+        store.transaction {
+            val challenge = store.challenge(id, forUpdate = true)
+            val now = now()
+            challenge?.status == ChallengeStatus.DRAFT && !hasEnded(challenge, now) && store.publish(id, now)
+        }
 
     fun publishDraft(id: UUID): Challenge =
         store.transaction {
-            store.publish(id, now())
-            val challenge = store.challenge(id) ?: throw ChallengeFailure(Failure.CHALLENGE_NOT_FOUND)
-            if (challenge.status != ChallengeStatus.PUBLISHED) throw ChallengeFailure(Failure.CHALLENGE_NOT_OPEN)
-            challenge
+            val challenge = store.challenge(id, forUpdate = true) ?: throw ChallengeFailure(Failure.CHALLENGE_NOT_FOUND)
+            when (challenge.status) {
+                ChallengeStatus.PUBLISHED -> {
+                    challenge
+                }
+
+                ChallengeStatus.CLOSED -> {
+                    throw ChallengeFailure(Failure.CHALLENGE_NOT_OPEN)
+                }
+
+                ChallengeStatus.DRAFT -> {
+                    val now = now()
+                    if (hasEnded(challenge, now)) throw ChallengeFailure(Failure.CHALLENGE_DRAFT_EXPIRED)
+                    check(store.publish(id, now))
+                    challenge.copy(status = ChallengeStatus.PUBLISHED, updatedAt = now)
+                }
+            }
         }
+
+    private fun hasEnded(
+        challenge: Challenge,
+        now: Instant,
+    ): Boolean {
+        val endsAt = challenge.definition.period.endsAt
+        return endsAt != null && now >= endsAt
+    }
 
     fun publicChallenge(id: UUID): Challenge =
         store.challenge(id)?.takeIf { it.status != ChallengeStatus.DRAFT }

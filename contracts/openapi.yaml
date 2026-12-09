@@ -131,6 +131,7 @@ paths:
       description: |
         scope `challenge:manage`와 MFA(`amr`)가 필요하다. 요청 본문과 Idempotency-Key는 필요하지 않다.
         DRAFT를 PUBLISHED로 전환한다. 이미 PUBLISHED이면 현재 챌린지를 그대로 반환한다.
+        DRAFT의 종료 시각(endsAt)에 도달했거나 지났으면 409 CHALLENGE_DRAFT_EXPIRED를 반환한다.
         챌린지가 없으면 404 CHALLENGE_NOT_FOUND, CLOSED이면 409 CHALLENGE_NOT_OPEN을 반환한다.
       security:
         - platformOidc:
@@ -157,9 +158,11 @@ paths:
       - $ref: "#/components/parameters/ChallengeId"
     post:
       operationId: updateChallengeProgress
-      summary: (관리자) 챌린지 진행도 갱신
+      summary: (관리자) 챌린지 진행도 보정
       description: |
         scope `challenge:manage`와 MFA(`amr`)가 필요하다. 진행 가능한 `progressMode=SYSTEM_EVENT` 챌린지에만 적용한다.
+        이 API는 Activity 입력 경로가 아니며 관리자 보정·E2E 용도다.
+        실제 진행 입력은 E3-02에서 Kafka로 수신하여 `progress(SystemProgress)` 포트에 연결한다.
         참여 기록이 없으면 `participationMode=AUTOMATIC`일 때 자동 등록하고, `MANUAL`일 때 404 PARTICIPATION_NOT_FOUND를 반환한다.
         완료 조건에 도달하면 기존 완료 처리 흐름으로 연결하여 Outbox에 `challenge.participation.completed.v1`을 기록한다.
         이미 완료된 참여에 대한 새 요청은 진행도와 완료 내역을 바꾸지 않고 204를 반환한다.
