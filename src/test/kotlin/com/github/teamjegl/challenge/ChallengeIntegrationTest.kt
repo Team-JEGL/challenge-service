@@ -150,7 +150,15 @@ class ChallengeIntegrationTest {
         val challenge = json.readTree(created.body()).path("challengeId").asText()
         assertThat(request("GET", "/challenges/$challenge").statusCode()).isEqualTo(404)
         assertThat(request("POST", "/challenges", admin, createKey, draft.replace("HTTP test", "Changed")).statusCode()).isEqualTo(422)
-        assertThat(service.publish(UUID.fromString(challenge))).isTrue()
+        val publishPath = "/challenges/$challenge/publish"
+        assertThat(request("POST", publishPath).statusCode()).isEqualTo(401)
+        assertThat(request("POST", publishPath, userToken).statusCode()).isEqualTo(403)
+        assertThat(request("POST", publishPath, token(user, "challenge:manage")).body()).contains("AUTH_MFA_REQUIRED")
+        assertThat(request("POST", "/challenges/${id()}/publish", admin).statusCode()).isEqualTo(404)
+        val published = request("POST", publishPath, admin)
+        assertThat(published.statusCode()).isEqualTo(200)
+        assertThat(json.readTree(published.body()).path("status").asText()).isEqualTo("PUBLISHED")
+        assertThat(request("POST", publishPath, admin).body()).isEqualTo(published.body())
         assertThat(request("GET", "/challenges/$challenge").statusCode()).isEqualTo(200)
         assertThat(request("GET", "/challenges?sort=startsAt,asc").statusCode()).isEqualTo(200)
         assertThat(request("GET", "/challenges?status=DRAFT").statusCode()).isEqualTo(400)
@@ -168,6 +176,53 @@ class ChallengeIntegrationTest {
         val history = request("GET", "/participations?status=COMPLETED", userToken)
         assertThat(history.statusCode()).isEqualTo(200)
         assertThat(json.readTree(history.body()).path("items").size()).isEqualTo(1)
+    }
+
+    @Test
+    fun `HTTP lifecycle publishes and advances a joined challenge through reward outbox once`() {
+        val actor = id()
+        val admin = token(actor, "challenge:manage", mfa = true)
+        val user = id()
+        val userToken = token(user)
+        val definition = cumulative().copy(participationMode = ParticipationMode.MANUAL)
+        val created = request("POST", "/challenges", admin, id(), json.writeValueAsString(definition))
+        assertThat(created.statusCode()).isEqualTo(201)
+        val challenge = json.readTree(created.body()).path("challengeId").asText()
+        val progressPath = "/challenges/$challenge/progress"
+        val progressBody = """{"userId":"$user","increment":1}"""
+        val firstKey = id()
+
+        assertThat(request("POST", progressPath, admin, firstKey, progressBody).statusCode()).isEqualTo(404)
+        assertThat(request("POST", "/challenges/$challenge/publish", admin).statusCode()).isEqualTo(200)
+        assertThat(request("POST", progressPath, userToken, firstKey, progressBody).statusCode()).isEqualTo(403)
+        assertThat(request("POST", progressPath, admin, body = progressBody).statusCode()).isEqualTo(400)
+        assertThat(request("POST", progressPath, admin, firstKey, progressBody.replace(":1", ":1.5")).statusCode()).isEqualTo(400)
+        assertThat(request("POST", progressPath, admin, firstKey, progressBody).statusCode()).isEqualTo(404)
+        val joined = request("POST", "/challenges/$challenge/participations", userToken, id())
+        assertThat(joined.statusCode()).isEqualTo(201)
+        val participation = UUID.fromString(json.readTree(joined.body()).path("participationId").asText())
+
+        assertThat(request("POST", progressPath, admin, firstKey, progressBody).statusCode()).isEqualTo(204)
+        assertThat(request("POST", progressPath, admin, firstKey, progressBody).statusCode()).isEqualTo(204)
+        assertThat(request("POST", progressPath, admin, firstKey, progressBody.replace(":1", ":2")).statusCode()).isEqualTo(422)
+        val history = json.readTree(request("GET", "/participations", userToken).body()).path("items").path(0)
+        assertThat(history.path("progress").path("current").asInt()).isEqualTo(1)
+        assertThat(history.path("status").asText()).isEqualTo("ACTIVE")
+        assertThat(count("completion", participation)).isZero()
+
+        val finalKey = id()
+        assertThat(request("POST", progressPath, admin, finalKey, progressBody).statusCode()).isEqualTo(204)
+        assertThat(request("POST", progressPath, admin, finalKey, progressBody).statusCode()).isEqualTo(204)
+        assertThat(request("POST", progressPath, admin, id(), progressBody).statusCode()).isEqualTo(204)
+        val completed = json.readTree(request("GET", "/participations", userToken).body()).path("items").path(0)
+        assertThat(completed.path("status").asText()).isEqualTo("COMPLETED")
+        assertThat(completed.path("progress").path("current").asInt()).isEqualTo(2)
+        assertThat(count("completion", participation)).isEqualTo(1L)
+        assertThat(count("completion_outbox", participation)).isEqualTo(1L)
+        val event = receiveCompletion(participation.toString())
+        assertThat(event.path("type").asText()).isEqualTo("challenge.participation.completed.v1")
+        val reward = event.path("data").path("rewards").path(0)
+        assertThat(reward.path("amount").asInt()).isEqualTo(7)
     }
 
     @Test

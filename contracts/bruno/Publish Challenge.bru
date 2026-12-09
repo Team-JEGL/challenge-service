@@ -1,0 +1,20 @@
+meta {
+  name: Publish Challenge
+  type: http
+  seq: 1
+}
+
+post {
+  url: {{challengeBaseUrl}}/api/v1/challenges/{{challengeId}}/publish
+  body: none
+  auth: bearer
+}
+
+auth:bearer {
+  token: {{challengeAdminToken}}
+}
+
+assert {
+  res.status: eq 200
+  res.body.status: eq PUBLISHED
+}

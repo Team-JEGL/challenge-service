@@ -80,8 +80,12 @@ class Security {
                 it
                     .requestMatchers(HttpMethod.GET, "/api/v1/challenges", "/api/v1/challenges/*")
                     .permitAll()
-                    .requestMatchers(HttpMethod.POST, "/api/v1/challenges")
-                    .access(userScope(MANAGE))
+                    .requestMatchers(
+                        HttpMethod.POST,
+                        "/api/v1/challenges",
+                        "/api/v1/challenges/*/publish",
+                        "/api/v1/challenges/*/progress",
+                    ).access(userScope(MANAGE))
                     .requestMatchers(HttpMethod.GET, "/api/v1/participations")
                     .access(userScope(READ))
                     .requestMatchers(HttpMethod.POST, "/api/v1/challenges/*/participations", "/api/v1/participations/*/completions")
