@@ -179,6 +179,20 @@ class ChallengeIntegrationTest {
     }
 
     @Test
+    fun `HTTP publication rejects an expired draft and preserves its status`() {
+        val actor = id()
+        val admin = token(actor, "challenge:manage", mfa = true)
+        val period = Period(PeriodKind.LIMITED, Instant.parse("2020-01-01T00:00:00Z"), Instant.parse("2020-02-01T00:00:00Z"))
+        val challenge = service.create(actor, id(), cumulative().copy(period = period)).challengeId
+
+        val response = request("POST", "/challenges/$challenge/publish", admin)
+
+        assertThat(response.statusCode()).isEqualTo(409)
+        assertThat(json.readTree(response.body()).path("code").stringValue()).isEqualTo("CHALLENGE_DRAFT_EXPIRED")
+        assertThat(request("GET", "/challenges/$challenge").statusCode()).isEqualTo(404)
+    }
+
+    @Test
     fun `HTTP lifecycle publishes and advances a joined challenge through reward outbox once`() {
         val actor = id()
         val admin = token(actor, "challenge:manage", mfa = true)
