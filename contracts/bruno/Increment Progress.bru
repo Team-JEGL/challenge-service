@@ -1,0 +1,31 @@
+meta {
+  name: Increment Progress
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{challengeBaseUrl}}/api/v1/challenges/{{challengeId}}/progress
+  body: json
+  auth: bearer
+}
+
+headers {
+  Content-Type: application/json
+  Idempotency-Key: {{progressIdempotencyKey}}
+}
+
+auth:bearer {
+  token: {{challengeAdminToken}}
+}
+
+body:json {
+  {
+    "userId": "{{userId}}",
+    "increment": {{increment}}
+  }
+}
+
+assert {
+  res.status: eq 204
+}
