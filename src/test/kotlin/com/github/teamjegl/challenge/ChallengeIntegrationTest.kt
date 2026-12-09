@@ -226,6 +226,81 @@ class ChallengeIntegrationTest {
     }
 
     @Test
+    fun `concurrent HTTP progress with different keys writes one completion and outbox row`() {
+        val user = id()
+        val challenge = published(user, cumulative())
+        val participation = service.enroll(challenge, user).participationId
+        val admin = token(id(), "challenge:manage", mfa = true)
+        val path = "/challenges/$challenge/progress"
+        val body = """{"userId":"$user","increment":2}"""
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val (first, second) =
+                tx.execute {
+                    lockParticipation(participation)
+                    val first = pool.submit(Callable { request("POST", path, admin, id(), body) })
+                    val second = pool.submit(Callable { request("POST", path, admin, id(), body) })
+                    awaitParticipationWaiters(2)
+                    first to second
+                }
+
+            assertThat(first.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(204)
+            assertThat(second.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(204)
+            assertThat(count("completion", participation)).isEqualTo(1L)
+            assertThat(count("completion_outbox", participation)).isEqualTo(1L)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `concurrent HTTP progress with the same key rejects the request while the first is in progress`() {
+        val user = id()
+        val challenge = published(user, cumulative())
+        val participation = service.enroll(challenge, user).participationId
+        val admin = token(id(), "challenge:manage", mfa = true)
+        val path = "/challenges/$challenge/progress"
+        val body = """{"userId":"$user","increment":2}"""
+        val key = id()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val first =
+                tx.execute {
+                    lockParticipation(participation)
+                    val first = pool.submit(Callable { request("POST", path, admin, key, body) })
+                    // The first request acquires its idempotency lock before trying to lock the participation.
+                    awaitParticipationWaiters(1)
+                    val duplicate = request("POST", path, admin, key, body)
+                    assertThat(duplicate.statusCode()).isEqualTo(409)
+                    assertThat(json.readTree(duplicate.body()).path("code").stringValue()).isEqualTo("IDEMPOTENCY_REQUEST_IN_PROGRESS")
+                    first
+                }
+
+            assertThat(first.get(10, TimeUnit.SECONDS).statusCode()).isEqualTo(204)
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `HTTP progress includes the badge reward in the Kafka completion event`() {
+        val user = id()
+        val badgeId = id().toString()
+        val challenge = published(user, cumulative().copy(rewards = listOf(Reward(RewardKind.BADGE, badgeId = badgeId))))
+        val participation = service.enroll(challenge, user).participationId
+        val admin = token(id(), "challenge:manage", mfa = true)
+
+        val response = request("POST", "/challenges/$challenge/progress", admin, id(), """{"userId":"$user","increment":2}""")
+
+        assertThat(response.statusCode()).isEqualTo(204)
+        val rewards = receiveCompletion(participation.toString()).path("data").path("rewards")
+        assertThat(rewards.isArray).isTrue()
+        assertThat(rewards.size()).isEqualTo(1)
+        assertThat(rewards.path(0).path("kind").stringValue()).isEqualTo("BADGE")
+        assertThat(rewards.path(0).path("badgeId").stringValue()).isEqualTo(badgeId)
+    }
+
+    @Test
     fun `signed mock issuer tokens enforce audience issuer expiry scope and MFA`() {
         val user = id()
         val invalid =
@@ -384,6 +459,37 @@ class ChallengeIntegrationTest {
         assertThat(second.path("hasNext").asBoolean()).isFalse()
         assertThat(second.path("items").path(0)).isNotEqualTo(first.path("items").path(0))
         assertThat(request("GET", "/participations?cursor=$cursor", token(id())).statusCode()).isEqualTo(400)
+    }
+
+    private fun lockParticipation(participation: UUID) {
+        jdbc
+            .sql("select id from participation where id = ? for update")
+            .param(participation)
+            .query(UUID::class.java)
+            .single()
+    }
+
+    private fun awaitParticipationWaiters(expected: Int) {
+        // A row-lock waiter can wait on either a tuple lock or the transaction that owns the row.
+        val waiters =
+            jdbc.sql(
+                """
+                select count(distinct waiting.pid)
+                from pg_locks waiting
+                join pg_locks relation_lock using (pid)
+                where not waiting.granted
+                  and waiting.locktype in ('tuple', 'transactionid')
+                  and relation_lock.relation = 'participation'::regclass
+                  and relation_lock.database = (select oid from pg_database where datname = current_database())
+                  and relation_lock.mode = 'RowShareLock'
+                """.trimIndent(),
+            )
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        do {
+            if (waiters.query(Int::class.javaObjectType).single() == expected) return
+            Thread.sleep(20)
+        } while (System.nanoTime() < deadline)
+        error("Timed out waiting for $expected HTTP progress requests to contend for the participation row")
     }
 
     private fun count(
