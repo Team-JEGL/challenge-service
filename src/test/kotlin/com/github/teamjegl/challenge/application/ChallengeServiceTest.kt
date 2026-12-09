@@ -4,6 +4,7 @@ import com.github.teamjegl.challenge.domain.Challenge
 import com.github.teamjegl.challenge.domain.ChallengeStatus
 import com.github.teamjegl.challenge.domain.ChallengeType
 import com.github.teamjegl.challenge.domain.Definition
+import com.github.teamjegl.challenge.domain.Participation
 import com.github.teamjegl.challenge.domain.ParticipationMode
 import com.github.teamjegl.challenge.domain.Period
 import com.github.teamjegl.challenge.domain.PeriodKind
@@ -67,6 +68,36 @@ class ChallengeServiceTest {
         assertThatThrownBy { service.submitProgress(id, id, id, id, 1) }.isInstanceOfSatisfying(ChallengeFailure::class.java) {
             assertThat(it.failure).isEqualTo(Failure.CHALLENGE_COMPLETION_NOT_ALLOWED)
         }
+    }
+
+    @Test
+    fun `progress uses the clock after locking a concurrently joined participation`() {
+        val published = challenge(ChallengeStatus.PUBLISHED)
+        val joinedAt = now.plusSeconds(1)
+        val completedAt = joinedAt.plusSeconds(1)
+        val event = SystemProgress(uuid7(now), id, uuid7(now), 1)
+        val clock = mock(Clock::class.java)
+        lateinit var recorded: CompletionEvent
+        val lockedStore =
+            object : ChallengeStore by store {
+                override fun findOrJoin(participation: Participation): Participation {
+                    `when`(clock.instant()).thenReturn(completedAt)
+                    return participation.copy(participationId = uuid7(joinedAt), joinedAt = joinedAt)
+                }
+
+                override fun record(event: CompletionEvent) {
+                    recorded = event
+                }
+            }
+        `when`(clock.instant()).thenReturn(now)
+        val definition = published.definition.copy(progressMode = ProgressMode.SYSTEM_EVENT)
+        `when`(delegate.challenge(id)).thenReturn(published.copy(definition = definition))
+        `when`(delegate.acceptEvent(event, now)).thenReturn(true)
+
+        ChallengeService(lockedStore, clock).progress(event)
+
+        assertThat(recorded.participation.joinedAt).isEqualTo(joinedAt)
+        assertThat(recorded.completion.completedAt).isEqualTo(completedAt)
     }
 
     private fun challenge(status: ChallengeStatus): Challenge =

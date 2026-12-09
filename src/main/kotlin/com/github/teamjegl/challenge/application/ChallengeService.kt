@@ -215,8 +215,10 @@ class ChallengeService(
             ) {
                 throw ChallengeFailure(Failure.PARTICIPATION_NOT_FOUND)
             }
-            if (participation.status(challenge, now) == ParticipationStatus.ACTIVE) {
-                advance(challenge, participation, event.increment, now, event.eventId)
+            val advancedAt = maxOf(now(), participation.joinedAt)
+            if (!challenge.definition.period.contains(advancedAt)) throw ChallengeFailure(Failure.CHALLENGE_NOT_OPEN)
+            if (participation.status(challenge, advancedAt) == ParticipationStatus.ACTIVE) {
+                advance(challenge, participation, event.increment, advancedAt, event.eventId)
             }
         }
     }
