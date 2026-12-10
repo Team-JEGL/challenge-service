@@ -67,9 +67,12 @@ class JdbcChallengeStore(
                 }
         }
 
-    override fun challenge(id: UUID): Challenge? =
+    override fun challenge(
+        id: UUID,
+        forUpdate: Boolean,
+    ): Challenge? =
         jdbc
-            .sql("select * from challenge where id = ?")
+            .sql(if (forUpdate) "select * from challenge where id = ? for update" else "select * from challenge where id = ?")
             .param(id)
             .query { rs, _ -> readChallenge(rs) }
             .optional()
