@@ -1,6 +1,6 @@
 # challenge-service
 
-Phase 08의 챌린지 정의, 참여, 진행, 완료를 담당합니다. Kotlin, Java 25, Spring Boot 4, PostgreSQL/Flyway, Kafka를 사용합니다. 서비스별 DB와 계약을 소유하며 platform-common 패키지 의존성은 없습니다.
+Phase 08의 챌린지 정의, 참여, 진행, 완료를 담당합니다. Kotlin, Java 25, Spring Boot 4, PostgreSQL/Flyway, Kafka를 사용합니다. 서비스별 DB와 계약을 소유하며 Ggyaal Platform(꺌, `platform-common`) 패키지 의존성은 없습니다.
 
 ## 실행과 검증
 
