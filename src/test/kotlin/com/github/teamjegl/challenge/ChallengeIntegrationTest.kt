@@ -315,6 +315,50 @@ class ChallengeIntegrationTest {
     }
 
     @Test
+    fun `participation join and history responses do not reveal badge rewards of the challenge`() {
+        val user = id()
+        val access = token(user)
+        val badgeId = id().toString()
+        val manual =
+            cumulative().copy(
+                type = ChallengeType.COMPLETION,
+                participationMode = ParticipationMode.MANUAL,
+                progressMode = ProgressMode.MANUAL,
+                target = null,
+            )
+        val withBadge = published(user, manual.copy(rewards = manual.rewards + Reward(RewardKind.BADGE, badgeId = badgeId)))
+        val withoutBadge = published(user, manual)
+
+        val joins = listOf(withBadge, withoutBadge).map { request("POST", "/challenges/$it/participations", access, id()) }
+        assertThat(joins.map { it.statusCode() }).containsOnly(201)
+        val joinBodies = joins.map { json.readTree(it.body()) }
+        joinBodies.forEach { joined ->
+            val participation = joined.path("participationId").asText()
+            assertThat(request("POST", "/participations/$participation/completions", access, id()).statusCode()).isEqualTo(201)
+        }
+        val history = request("GET", "/participations", access)
+        assertThat(history.statusCode()).isEqualTo(200)
+        val items = json.readTree(history.body()).path("items").associateBy { it.path("challengeId").asText() }
+
+        val historyBodies = listOf(withBadge, withoutBadge).map { requireNotNull(items[it.toString()]) }
+        assertThat(masked(joinBodies.first())).isEqualTo(masked(joinBodies.last()))
+        assertThat(masked(historyBodies.first())).isEqualTo(masked(historyBodies.last()))
+        assertThat(joins.map { it.body() } + history.body()).allSatisfy { body ->
+            assertThat(body).doesNotContain(badgeId).doesNotContainIgnoringCase("reward").doesNotContainIgnoringCase("badge")
+        }
+
+        val publicRewards = json.readTree(request("GET", "/challenges/$withoutBadge").body()).path("rewards")
+        assertThat(publicRewards.size()).isEqualTo(1)
+        assertThat(publicRewards.path(0).path("kind").stringValue()).isEqualTo("EXPERIENCE")
+        assertThat(publicRewards.path(0).path("amount").asInt()).isEqualTo(7)
+    }
+
+    private fun masked(node: JsonNode): Map<String, String> =
+        node.propertyNames().associateWith { name ->
+            if (name in VARYING_PARTICIPATION_FIELDS) "<varies>" else node.path(name).toString()
+        }
+
+    @Test
     fun `signed mock issuer tokens enforce audience issuer expiry scope and MFA`() {
         val user = id()
         val invalid =
@@ -584,6 +628,7 @@ class ChallengeIntegrationTest {
 
     companion object {
         private const val ISSUER = "https://mock-issuer.invalid"
+        private val VARYING_PARTICIPATION_FIELDS = setOf("participationId", "challengeId", "joinedAt", "lastCompletedAt")
         private val postgres = PostgreSQLContainer(DockerImageName.parse("postgres:17.6-alpine"))
         private val broker = KafkaContainer(DockerImageName.parse("apache/kafka-native:4.1.0"))
         private val keyPair = RSAKeyGenerator(2048).keyID("mock-test-key").generate()
