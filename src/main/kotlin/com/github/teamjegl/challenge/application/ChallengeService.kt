@@ -37,12 +37,10 @@ class ChallengeFailure(
     val failure: Failure,
 ) : RuntimeException(failure.name)
 
-// When body is set, the store appends a digest of its canonical form to the fingerprint.
 data class WriteRequest(
     val userId: UUID,
     val key: UUID,
     val fingerprint: String,
-    val body: Any? = null,
 )
 
 data class SystemProgress(
@@ -130,13 +128,13 @@ class ChallengeService(
     ): Challenge {
         definition.validate()
         return store
-            .idempotent(WriteRequest(user, key, "create", definition), Challenge::class.java) {
+            .idempotent(WriteRequest(user, key, "create"), Challenge::class.java) {
                 // Checked only for new creations so a replay still returns the stored response after the flag is turned off.
                 require(definition.rewards.none(Reward::hidden) || hiddenRewardsEnabled())
                 val now = now()
                 Challenge(uuid7(now), 1, definition, ChallengeStatus.DRAFT, now, now).also(store::insert)
             }.also {
-                // Rows stored before body digests carry the bare "create" fingerprint, so compare the replayed definition too.
+                // The key's identity is the stored definition, not a serialized form, so a replay survives model or mapper changes.
                 if (it.definition != definition) throw ChallengeFailure(Failure.IDEMPOTENCY_KEY_MISMATCH)
             }
     }

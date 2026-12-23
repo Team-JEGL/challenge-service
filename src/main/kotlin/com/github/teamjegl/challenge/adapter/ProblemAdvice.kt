@@ -2,6 +2,7 @@ package com.github.teamjegl.challenge.adapter
 
 import com.github.teamjegl.challenge.application.ChallengeFailure
 import jakarta.servlet.http.HttpServletRequest
+import org.springframework.http.HttpHeaders
 import org.springframework.http.MediaType
 import org.springframework.http.ResponseEntity
 import org.springframework.http.converter.HttpMessageNotReadableException
@@ -34,8 +35,12 @@ class ProblemAdvice {
         request: HttpServletRequest,
         status: Int,
         code: String,
-    ): ResponseEntity<Map<String, Any>> =
-        ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON).body(problem(request, status, code))
+    ): ResponseEntity<Map<String, Any>> {
+        val builder = ResponseEntity.status(status).contentType(MediaType.APPLICATION_PROBLEM_JSON)
+        // Admin responses depend on the caller, so failures vary like successes do.
+        if (request.requestURI.startsWith("/api/v1/admin/")) builder.varyBy(HttpHeaders.AUTHORIZATION)
+        return builder.body(problem(request, status, code))
+    }
 }
 
 private val traceparentPattern = Regex("00-([0-9a-f]{32})-[0-9a-f]{16}-[0-9a-f]{2}")

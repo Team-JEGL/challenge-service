@@ -168,41 +168,47 @@ class HiddenRewardIntegrationTest {
     }
 
     @Test
-    fun `a create key replays only the same body`() {
+    fun `a create key replays only the same definition`() {
         val key = id()
         val body = draft(listOf(XP, hiddenBadge()))
         val createdResponse = request("POST", "/challenges", admin, key, body)
         assertThat(createdResponse.statusCode()).isEqualTo(201)
 
-        // Formatting is not part of the request identity: the parsed body is hashed.
-        val reformatted = request("POST", "/challenges", admin, key, body.replace(",", " , "))
-        assertThat(reformatted.statusCode()).isEqualTo(201)
-        assertThat(reformatted.body()).isEqualTo(createdResponse.body())
+        // Formatting and explicit nulls are not part of the request identity: the parsed definition is compared.
+        val reformatted = body.replace(",", " , ").replace("\"rewards\"", "\"target\":null,\"rewards\"")
+        val replay = request("POST", "/challenges", admin, key, reformatted)
+        assertThat(replay.statusCode()).isEqualTo(201)
+        assertThat(replay.body()).isEqualTo(createdResponse.body())
         listOf(draft(listOf(XP)), draft(listOf(XP, hiddenBadge())), body.replace("Hidden reward", "Other")).forEach {
             val conflict = request("POST", "/challenges", admin, key, it)
             assertThat(conflict.statusCode()).isEqualTo(422)
             assertThat(json.readTree(conflict.body()).path("code").stringValue()).isEqualTo("IDEMPOTENCY_KEY_MISMATCH")
         }
-        assertThat(fingerprint(key)).matches("create/sha256:[0-9a-f]{64}")
+        assertThat(fingerprint(key)).isEqualTo("create")
     }
 
     @Test
-    fun `create keys stored before body digests still replay the same body`() {
+    fun `a create replay survives a change in how the model is serialized`() {
         val key = id()
-        val body = draft(listOf(XP))
+        val body = draft(listOf(XP, hiddenBadge()))
         val createdResponse = request("POST", "/challenges", admin, key, body)
         assertThat(createdResponse.statusCode()).isEqualTo(201)
-        jdbc
-            .sql("update idempotency_request set fingerprint = 'create' where user_id = ? and request_key = ?")
-            .param(ADMIN_USER)
-            .param(key)
-            .update()
+        // Stand in for a response stored by another model or mapper version: drop every null field it wrote.
+        val stripped =
+            jdbc
+                .sql("update idempotency_request set response = jsonb_strip_nulls(response) where user_id = ? and request_key = ?")
+                .param(ADMIN_USER)
+                .param(key)
+                .update()
+        assertThat(stripped).isEqualTo(1)
+        assertThat(storedResponse(key)).doesNotContain("null")
 
-        assertThat(request("POST", "/challenges", admin, key, body).body()).isEqualTo(createdResponse.body())
-        val conflict = request("POST", "/challenges", admin, key, draft(listOf(XP, XP)))
+        val replay = request("POST", "/challenges", admin, key, body)
+
+        assertThat(replay.statusCode()).isEqualTo(201)
+        assertThat(replay.body()).isEqualTo(createdResponse.body())
+        val conflict = request("POST", "/challenges", admin, key, draft(listOf(XP)))
         assertThat(conflict.statusCode()).isEqualTo(422)
-        assertThat(json.readTree(conflict.body()).path("code").stringValue()).isEqualTo("IDEMPOTENCY_KEY_MISMATCH")
-        assertThat(fingerprint(key)).isEqualTo("create")
     }
 
     @Test
@@ -240,7 +246,9 @@ class HiddenRewardIntegrationTest {
         assertThat(publishedResponse.headers().allValues("Vary").joinToString(",")).contains("Authorization")
         assertThat(public.headers().allValues("Cache-Control").joinToString(",")).doesNotContain("private")
         assertThat(public.headers().allValues("Cache-Control")).isNotEqualTo(publishedResponse.headers().allValues("Cache-Control"))
-        assertThat(request("GET", "/admin/challenges/${id()}", admin).statusCode()).isEqualTo(404)
+        val missing = request("GET", "/admin/challenges/${id()}", admin)
+        assertThat(missing.statusCode()).isEqualTo(404)
+        assertThat(missing.headers().allValues("Vary")).isEqualTo(publishedResponse.headers().allValues("Vary"))
     }
 
     @Test
@@ -371,6 +379,14 @@ class HiddenRewardIntegrationTest {
         } while (page < totalPages)
         return pages
     }
+
+    private fun storedResponse(key: UUID): String =
+        jdbc
+            .sql("select response::text from idempotency_request where user_id = ? and request_key = ?")
+            .param(ADMIN_USER)
+            .param(key)
+            .query(String::class.java)
+            .single()
 
     private fun fingerprint(key: UUID): String =
         jdbc
