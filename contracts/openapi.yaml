@@ -21,6 +21,9 @@ paths:
     get:
       operationId: listChallenges
       summary: 공개 챌린지 목록 (비로그인 허용)
+      description: |
+        각 항목의 `rewards`에는 공개 보상만 원래 순서대로 담긴다. 숨은 보상은 나타나지 않으며 보상 없는 챌린지와 구별할 수 없다.
+        토큰 종류(익명, 일반 사용자, `challenge:manage`)와 무관하게 같은 응답을 반환한다.
       security:
         - {}
         - platformOidc: []
@@ -47,7 +50,11 @@ paths:
     post:
       operationId: createChallenge
       summary: (관리자) 챌린지 생성
-      description: 관리자 권한 매트릭스 미확정(D-B16). 이 초안은 scope `challenge:manage`와 MFA(`amr`) 요구만 명시한다.
+      description: |
+        관리자 권한 매트릭스 미확정(D-B16). 이 초안은 scope `challenge:manage`와 MFA(`amr`) 요구만 명시한다.
+        보상에 `hidden: true`를 지정하면 공개 조회에서 제외된다. 숨은 보상 생성이 설정(`challenge.rewards.hidden-creation-enabled`)으로
+        꺼져 있으면 `hidden: true`가 있는 요청은 400 VALIDATION_FAILED를 반환한다. 보상 수 제한(20개)은 숨은 보상을 포함해 센다.
+        응답은 숨김 여부를 포함한 관리자 표현(AdminChallenge)이며, 같은 Idempotency-Key 재요청도 같은 응답을 재현한다.
       x-pending-decision:
         - D-B16
       security:
@@ -71,7 +78,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Challenge"
+                $ref: "#/components/schemas/AdminChallenge"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -86,6 +93,9 @@ paths:
     get:
       operationId: getChallenge
       summary: 챌린지 상세 (비로그인 허용)
+      description: |
+        `rewards`에는 공개 보상만 원래 순서대로 담긴다. 숨은 보상은 나타나지 않으며 보상 없는 챌린지와 구별할 수 없다.
+        모든 보상이 숨김이면 `rewards`는 빈 배열이다. 토큰 종류(익명, 일반 사용자, `challenge:manage`)와 무관하게 같은 응답을 반환한다.
       security:
         - {}
         - platformOidc: []
@@ -138,11 +148,11 @@ paths:
             - challenge:manage
       responses:
         "200":
-          description: 게시된 챌린지 (status=PUBLISHED)
+          description: 게시된 챌린지 (status=PUBLISHED). 숨김 여부를 포함한 관리자 표현
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Challenge"
+                $ref: "#/components/schemas/AdminChallenge"
         "400":
           $ref: "#/components/responses/BadRequest"
         "401":
@@ -458,6 +468,56 @@ components:
             badgeId:
               $ref: "#/components/schemas/Uuid7"
           additionalProperties: false
+    AdminRewardSpec:
+      description: |
+        관리자 생성 요청과 관리자 응답의 보상 1건. RewardSpec에 선택 필드 `hidden`을 더한다.
+        모든 보상 종류(XP, 포인트, 배지)에 지정할 수 있다. 관리자 응답에는 항상 `hidden`이 포함된다.
+        완료 이벤트 `challenge.participation.completed.v1`에는 숨은 보상도 포함되며 `hidden` 키는 없다.
+      oneOf:
+        - type: object
+          required:
+            - kind
+            - amount
+          properties:
+            kind:
+              const: EXPERIENCE
+            amount:
+              type: integer
+              minimum: 1
+            hidden:
+              type: boolean
+              default: false
+              description: true이면 공개 목록·상세에서 제외한다
+          additionalProperties: false
+        - type: object
+          required:
+            - kind
+            - amount
+          properties:
+            kind:
+              const: POINT
+            amount:
+              type: integer
+              minimum: 1
+            hidden:
+              type: boolean
+              default: false
+              description: true이면 공개 목록·상세에서 제외한다
+          additionalProperties: false
+        - type: object
+          required:
+            - kind
+            - badgeId
+          properties:
+            kind:
+              const: BADGE
+            badgeId:
+              $ref: "#/components/schemas/Uuid7"
+            hidden:
+              type: boolean
+              default: false
+              description: true이면 공개 목록·상세에서 제외한다
+          additionalProperties: false
     Period:
       type: object
       required:
@@ -528,8 +588,9 @@ components:
         rewards:
           type: array
           maxItems: 20
+          description: 숨은 보상을 포함해 최대 20개
           items:
-            $ref: "#/components/schemas/RewardSpec"
+            $ref: "#/components/schemas/AdminRewardSpec"
       additionalProperties: false
     Challenge:
       type: object
@@ -567,7 +628,11 @@ components:
         recurrence:
           $ref: "#/components/schemas/ChallengeDraft/properties/recurrence"
         rewards:
-          $ref: "#/components/schemas/ChallengeDraft/properties/rewards"
+          type: array
+          maxItems: 20
+          description: 공개 보상만 원래 순서대로 담는다. 숨은 보상은 나타나지 않으며 보상 없는 챌린지와 구별할 수 없다
+          items:
+            $ref: "#/components/schemas/RewardSpec"
         challengeId:
           $ref: "#/components/schemas/Uuid7"
         version:
@@ -579,6 +644,60 @@ components:
             - DRAFT
             - PUBLISHED
             - CLOSED
+        createdAt:
+          $ref: "#/components/schemas/Instant"
+        updatedAt:
+          $ref: "#/components/schemas/Instant"
+      additionalProperties: false
+    AdminChallenge:
+      type: object
+      description: 관리자 생성·게시 응답. Challenge와 같은 필드이며 rewards는 숨은 보상을 포함하고 항목마다 `hidden`을 표시한다.
+      required:
+        - challengeId
+        - version
+        - title
+        - description
+        - type
+        - participationMode
+        - progressMode
+        - period
+        - target
+        - recurrence
+        - rewards
+        - status
+        - createdAt
+        - updatedAt
+      properties:
+        title:
+          $ref: "#/components/schemas/ChallengeDraft/properties/title"
+        description:
+          $ref: "#/components/schemas/ChallengeDraft/properties/description"
+        type:
+          $ref: "#/components/schemas/ChallengeDraft/properties/type"
+        participationMode:
+          $ref: "#/components/schemas/ChallengeDraft/properties/participationMode"
+        progressMode:
+          $ref: "#/components/schemas/ChallengeDraft/properties/progressMode"
+        period:
+          $ref: "#/components/schemas/Period"
+        target:
+          $ref: "#/components/schemas/ChallengeDraft/properties/target"
+        recurrence:
+          $ref: "#/components/schemas/ChallengeDraft/properties/recurrence"
+        rewards:
+          type: array
+          maxItems: 20
+          items:
+            allOf:
+              - $ref: "#/components/schemas/AdminRewardSpec"
+              - required:
+                  - hidden
+        challengeId:
+          $ref: "#/components/schemas/Uuid7"
+        version:
+          $ref: "#/components/schemas/Challenge/properties/version"
+        status:
+          $ref: "#/components/schemas/Challenge/properties/status"
         createdAt:
           $ref: "#/components/schemas/Instant"
         updatedAt:

@@ -36,5 +36,9 @@ class ChallengeTest {
         draft.copy(type = ChallengeType.CUMULATIVE, progressMode = ProgressMode.SYSTEM_EVENT, target = 2).validate()
         assertThatThrownBy { draft.copy(type = ChallengeType.RECURRING).validate() }.isInstanceOf(IllegalArgumentException::class.java)
         assertThatThrownBy { draft.copy(target = 2).validate() }.isInstanceOf(IllegalArgumentException::class.java)
+        val hidden = Reward(RewardKind.EXPERIENCE, amount = 1, hidden = true)
+        draft.copy(rewards = List(20) { hidden }).validate()
+        assertThatThrownBy { draft.copy(rewards = List(20) { hidden } + hidden.copy(hidden = false)).validate() }
+            .isInstanceOf(IllegalArgumentException::class.java)
     }
 }

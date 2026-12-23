@@ -1,7 +1,7 @@
 package com.github.teamjegl.challenge
 
-import com.github.teamjegl.challenge.adapter.COMPLETION_TOPIC
-import com.github.teamjegl.challenge.adapter.CompletionRelay
+import com.github.teamjegl.challenge.TestPlatform.id
+import com.github.teamjegl.challenge.TestPlatform.token
 import com.github.teamjegl.challenge.application.ChallengeFailure
 import com.github.teamjegl.challenge.application.ChallengeService
 import com.github.teamjegl.challenge.application.Failure
@@ -14,22 +14,8 @@ import com.github.teamjegl.challenge.domain.PeriodKind
 import com.github.teamjegl.challenge.domain.ProgressMode
 import com.github.teamjegl.challenge.domain.Reward
 import com.github.teamjegl.challenge.domain.RewardKind
-import com.github.teamjegl.challenge.domain.uuid7
-import com.nimbusds.jose.JOSEObjectType
-import com.nimbusds.jose.JWSAlgorithm
-import com.nimbusds.jose.JWSHeader
-import com.nimbusds.jose.JWSObject
-import com.nimbusds.jose.Payload
-import com.nimbusds.jose.crypto.RSASSASigner
-import com.nimbusds.jose.jwk.JWKSet
-import com.nimbusds.jose.jwk.gen.RSAKeyGenerator
-import com.nimbusds.jwt.JWTClaimsSet
-import com.sun.net.httpserver.HttpServer
-import org.apache.kafka.clients.consumer.KafkaConsumer
-import org.apache.kafka.common.serialization.StringDeserializer
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
-import org.junit.jupiter.api.AfterAll
 import org.junit.jupiter.api.Test
 import org.springframework.beans.factory.annotation.Autowired
 import org.springframework.boot.test.context.SpringBootTest
@@ -41,19 +27,14 @@ import org.springframework.test.context.DynamicPropertyRegistry
 import org.springframework.test.context.DynamicPropertySource
 import org.springframework.transaction.support.TransactionTemplate
 import org.springframework.web.filter.FormContentFilter
-import org.testcontainers.kafka.KafkaContainer
-import org.testcontainers.postgresql.PostgreSQLContainer
-import org.testcontainers.utility.DockerImageName
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.ObjectMapper
-import java.net.InetSocketAddress
 import java.net.URI
 import java.net.http.HttpClient
 import java.net.http.HttpRequest
 import java.net.http.HttpResponse
 import java.time.Duration
 import java.time.Instant
-import java.util.Date
 import java.util.UUID
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
@@ -425,37 +406,7 @@ class ChallengeIntegrationTest {
         ).isEqualTo(7)
     }
 
-    private fun receiveCompletion(key: String): JsonNode =
-        KafkaConsumer<String, String>(
-            mapOf(
-                "bootstrap.servers" to broker.bootstrapServers,
-                "group.id" to id().toString(),
-                "auto.offset.reset" to "earliest",
-            ),
-            StringDeserializer(),
-            StringDeserializer(),
-        ).use { consumer ->
-            consumer.subscribe(listOf(COMPLETION_TOPIC))
-            val relay = CompletionRelay(jdbc, tx, kafka)
-            repeat(10) { relay.sendNext() }
-            val deadline = Instant.now().plusSeconds(20)
-            var matching = emptyList<String>()
-            while (matching.isEmpty() && Instant.now() < deadline) {
-                matching =
-                    consumer.poll(Duration.ofMillis(500)).filter { it.key() == key }.map {
-                        assertThat(
-                            it
-                                .headers()
-                                .lastHeader("content-type")
-                                .value()
-                                .decodeToString(),
-                        ).startsWith("application/cloudevents+json")
-                        it.value()
-                    }
-            }
-            assertThat(matching).hasSize(1)
-            json.readTree(matching.single())
-        }
+    private fun receiveCompletion(key: String): JsonNode = json.readTree(TestPlatform.receiveCompletion(jdbc, tx, kafka, key))
 
     @Test
     fun `concurrent manual completion writes exactly one completion and outbox row`() {
@@ -599,79 +550,13 @@ class ChallengeIntegrationTest {
         return client.send(builder.method(method, publisher).build(), HttpResponse.BodyHandlers.ofString())
     }
 
-    private fun token(
-        user: UUID,
-        scope: String = "challenge.participation:read challenge.participation:write",
-        mfa: Boolean = false,
-        audience: Any = listOf("challenge-service", "web-bff"),
-        issuer: String = ISSUER,
-        active: Boolean = true,
-    ): String {
-        val now = Instant.now()
-        val claims =
-            JWTClaimsSet
-                .Builder()
-                .issuer(issuer)
-                .subject(user.toString())
-                .issueTime(Date.from(now.minusSeconds(if (active) 0 else 300)))
-                .expirationTime(Date.from(now.plusSeconds(if (active) 300 else -120)))
-                .jwtID(id().toString())
-                .claim("client_id", "web-bff")
-                .claim("scope", scope)
-                .claim("roles", listOf("USER"))
-                .claim("sid", id().toString())
-                .claim("auth_time", now.epochSecond)
-                .claim("amr", listOf(if (mfa) "mfa" else "pwd"))
-                .build()
-        val header =
-            JWSHeader
-                .Builder(JWSAlgorithm.RS256)
-                .keyID(keyPair.keyID)
-                .type(JOSEObjectType("at+jwt"))
-                .build()
-        val raw = claims.toJSONObject().apply { put("aud", audience) }
-        return JWSObject(header, Payload(raw)).also { it.sign(RSASSASigner(keyPair)) }.serialize()
-    }
-
     companion object {
-        private const val ISSUER = "https://mock-issuer.invalid"
         private val VARYING_PARTICIPATION_FIELDS = setOf("participationId", "challengeId", "joinedAt", "lastCompletedAt")
         private val VARYING_COMPLETION_FIELDS = setOf("completionId", "participationId", "completedAt")
-        private val postgres = PostgreSQLContainer(DockerImageName.parse("postgres:17.6-alpine"))
-        private val broker = KafkaContainer(DockerImageName.parse("apache/kafka-native:4.1.0"))
-        private val keyPair = RSAKeyGenerator(2048).keyID("mock-test-key").generate()
         private val client = HttpClient.newHttpClient()
-        private val jwks = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
 
         @JvmStatic
         @DynamicPropertySource
-        fun properties(registry: DynamicPropertyRegistry) {
-            postgres.start()
-            broker.start()
-            jwks.createContext("/jwks") { exchange ->
-                val payload = JWKSet(keyPair.toPublicJWK()).toString().toByteArray()
-                exchange.responseHeaders.set("Content-Type", "application/json")
-                exchange.sendResponseHeaders(200, payload.size.toLong())
-                exchange.responseBody.use { it.write(payload) }
-            }
-            jwks.start()
-            registry.add("spring.datasource.url", postgres::getJdbcUrl)
-            registry.add("spring.datasource.username", postgres::getUsername)
-            registry.add("spring.datasource.password", postgres::getPassword)
-            registry.add("spring.kafka.bootstrap-servers", broker::getBootstrapServers)
-            registry.add("challenge.jwt.issuer") { ISSUER }
-            registry.add("challenge.jwt.jwks") { "http://127.0.0.1:${jwks.address.port}/jwks" }
-            registry.add("challenge.outbox.enabled") { false }
-        }
-
-        @JvmStatic
-        @AfterAll
-        fun stop() {
-            jwks.stop(0)
-            broker.stop()
-            postgres.stop()
-        }
-
-        private fun id(): UUID = uuid7(Instant.now())
+        fun properties(registry: DynamicPropertyRegistry) = TestPlatform.register(registry)
     }
 }

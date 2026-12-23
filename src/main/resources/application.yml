@@ -25,3 +25,5 @@ challenge:
   jwt:
     issuer: ${CHALLENGE_JWT_ISSUER}
     jwks: ${CHALLENGE_JWT_JWKS_URI}
+  rewards:
+    hidden-creation-enabled: ${CHALLENGE_HIDDEN_REWARDS_ENABLED:false}

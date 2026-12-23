@@ -9,6 +9,8 @@ import com.github.teamjegl.challenge.domain.ParticipationMode
 import com.github.teamjegl.challenge.domain.Period
 import com.github.teamjegl.challenge.domain.PeriodKind
 import com.github.teamjegl.challenge.domain.ProgressMode
+import com.github.teamjegl.challenge.domain.Reward
+import com.github.teamjegl.challenge.domain.RewardKind
 import com.github.teamjegl.challenge.domain.uuid7
 import org.assertj.core.api.Assertions.assertThat
 import org.assertj.core.api.Assertions.assertThatThrownBy
@@ -115,6 +117,26 @@ class ChallengeServiceTest {
 
         assertThat(recorded.participation.joinedAt).isEqualTo(joinedAt)
         assertThat(recorded.completion.completedAt).isEqualTo(completedAt)
+    }
+
+    @Test
+    fun `hidden reward creation follows the flag and leaves visible rewards alone`() {
+        val definition = challenge(ChallengeStatus.DRAFT).definition
+        val hidden = definition.copy(rewards = listOf(Reward(RewardKind.POINT, amount = 1, hidden = true)))
+        var enabled = false
+        val flagged = ChallengeService(store, Clock.fixed(now, ZoneOffset.UTC)) { enabled }
+
+        assertThatThrownBy { flagged.create(id, id, hidden) }.isInstanceOf(IllegalArgumentException::class.java)
+        verifyNoInteractions(delegate)
+        assertThat(flagged.create(id, id, definition).definition).isEqualTo(definition)
+        enabled = true
+        assertThat(
+            flagged
+                .create(id, id, hidden)
+                .definition.rewards
+                .single()
+                .hidden,
+        ).isTrue()
     }
 
     private fun challenge(status: ChallengeStatus): Challenge =

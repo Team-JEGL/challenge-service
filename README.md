@@ -6,7 +6,7 @@ Phase 08의 챌린지 정의, 참여, 진행, 완료를 담당합니다. Kotlin,
 
 Java 25 및 Docker가 있는 환경에서 `./gradlew build koverVerify`를 실행합니다. 통합 테스트는 Testcontainers PostgreSQL과 Kafka, 로컬 HTTP JWKS를 사용합니다. API 및 완료 이벤트 계약 초안은 `contracts/`에 있습니다.
 
-설정 환경 변수는 `CHALLENGE_DB_URL`, `CHALLENGE_DB_USER`, `CHALLENGE_DB_PASSWORD`, `CHALLENGE_KAFKA_BOOTSTRAP_SERVERS`, `CHALLENGE_JWT_ISSUER`, `CHALLENGE_JWT_JWKS_URI`입니다. Kafka 완료 Topic은 `challenge.participation.events`이며 참여 ID가 키입니다. 운영 브로커에서 Topic과 ACL을 구성합니다. Outbox는 브로커 ACK 뒤에 발행 상태를 저장하므로 재전송 시 같은 CloudEvent ID가 유지됩니다.
+설정 환경 변수는 `CHALLENGE_DB_URL`, `CHALLENGE_DB_USER`, `CHALLENGE_DB_PASSWORD`, `CHALLENGE_KAFKA_BOOTSTRAP_SERVERS`, `CHALLENGE_JWT_ISSUER`, `CHALLENGE_JWT_JWKS_URI`, 선택 값 `CHALLENGE_HIDDEN_REWARDS_ENABLED`(기본 `false`)입니다. Kafka 완료 Topic은 `challenge.participation.events`이며 참여 ID가 키입니다. 운영 브로커에서 Topic과 ACL을 구성합니다. Outbox는 브로커 ACK 뒤에 발행 상태를 저장하므로 재전송 시 같은 CloudEvent ID가 유지됩니다.
 
 ## 범위
 
@@ -16,6 +16,28 @@ Java 25 및 Docker가 있는 환경에서 `./gradlew build koverVerify`를 실�
 - 반복형 정의는 초기화 정책(D-B09)이 확정될 때까지 HTTP 400으로 거부합니다. 응답의 `recurrence`는 null이며 계약에서 예약합니다.
 - 누적형은 시스템 이벤트 진행을 요구합니다. 직접 진행 방식은 정책 확정 전까지 정의 단계에서 거부합니다. 보상은 챌린지별 설정을 완료 이벤트에 스냅샷으로 전달합니다.
 - 멱등 응답은 보존 정책 확정 전 DB에 유지합니다. JWT의 계정 상태는 토큰 만료까지 발급 시점의 상태에 의존합니다.
+
+## 숨은 보상
+
+- 관리자는 생성 요청의 보상 항목에 `hidden: true`를 지정할 수 있습니다. 경험치, 포인트, 배지 모두 숨길 수 있으며 값은 `definition.rewards[].hidden`에 저장합니다. 이 값이 없는 기존 정의는 공개 보상으로 읽습니다.
+- 공개 목록·상세(`GET /api/v1/challenges`, `GET /api/v1/challenges/{challengeId}`)는 토큰 종류와 상관없이 숨은 보상을 빼고 나머지 순서를 유지합니다. 숨김 표시, 숨은 개수, 자리표시 항목은 없으므로 숨은 보상만 있는 챌린지는 보상 없는 챌린지와 구별되지 않습니다. 획득한 배지는 reward-service의 `/badges/me`에서 확인합니다.
+- 관리자 생성·게시 응답은 모든 보상과 각 항목의 `hidden`을 반환합니다. 보상 20개 제한은 숨은 보상을 포함해 셉니다.
+- 완료 이벤트 `challenge.participation.completed.v1`은 바뀌지 않습니다. 숨은 보상도 `rewards`에 들어가며 `hidden` 키는 없습니다.
+- `CHALLENGE_HIDDEN_REWARDS_ENABLED`가 `false`이면 `hidden: true`가 있는 생성 요청을 HTTP 400 `VALIDATION_FAILED`로 거부합니다. 이미 저장된 숨은 보상은 계속 가립니다. 숨은 보상이 저장된 뒤에는 이 필드를 모르는 이전 버전이 숨은 보상을 공개하므로, 이전 버전으로 롤백하지 않고 수정 버전을 배포합니다.
+- 기존 보상은 자동으로 숨기지 않습니다. 관리자는 아래 읽기 전용 쿼리로 배지 보상과 숨김 여부를 점검합니다.
+
+```sql
+-- 읽기 전용 점검: 배지 보상이 있는 챌린지와 각 보상의 숨김 여부
+select c.id as challenge_id,
+       c.status,
+       r.ordinality - 1 as reward_index,
+       r.reward ->> 'badgeId' as badge_id,
+       coalesce((r.reward ->> 'hidden')::boolean, false) as hidden
+from challenge c
+cross join lateral jsonb_array_elements(c.definition -> 'rewards') with ordinality as r(reward, ordinality)
+where r.reward ->> 'kind' = 'BADGE'
+order by c.created_at, c.id, reward_index;
+```
 
 ## MN56 챌린지 라이프사이클 재검증
 
