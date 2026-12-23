@@ -37,10 +37,12 @@ class ChallengeFailure(
     val failure: Failure,
 ) : RuntimeException(failure.name)
 
+// When body is set, the store appends a digest of its canonical form to the fingerprint.
 data class WriteRequest(
     val userId: UUID,
     val key: UUID,
     val fingerprint: String,
+    val body: Any? = null,
 )
 
 data class SystemProgress(
@@ -127,12 +129,14 @@ class ChallengeService(
         definition: Definition,
     ): Challenge {
         definition.validate()
-        require(definition.rewards.none(Reward::hidden) || hiddenRewardsEnabled())
         return store
-            .idempotent(WriteRequest(user, key, "create"), Challenge::class.java) {
+            .idempotent(WriteRequest(user, key, "create", definition), Challenge::class.java) {
+                // Checked only for new creations so a replay still returns the stored response after the flag is turned off.
+                require(definition.rewards.none(Reward::hidden) || hiddenRewardsEnabled())
                 val now = now()
                 Challenge(uuid7(now), 1, definition, ChallengeStatus.DRAFT, now, now).also(store::insert)
             }.also {
+                // Rows stored before body digests carry the bare "create" fingerprint, so compare the replayed definition too.
                 if (it.definition != definition) throw ChallengeFailure(Failure.IDEMPOTENCY_KEY_MISMATCH)
             }
     }
@@ -176,6 +180,9 @@ class ChallengeService(
     fun publicChallenge(id: UUID): Challenge =
         store.challenge(id)?.takeIf { it.status != ChallengeStatus.DRAFT }
             ?: throw ChallengeFailure(Failure.CHALLENGE_NOT_FOUND)
+
+    // Administrators read drafts too; authorization happens before this call.
+    fun adminChallenge(id: UUID): Challenge = store.challenge(id) ?: throw ChallengeFailure(Failure.CHALLENGE_NOT_FOUND)
 
     fun catalog(query: CatalogQuery): Pair<List<Challenge>, Long> = store.transaction { store.catalog(query) }
 

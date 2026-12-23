@@ -13,6 +13,8 @@ import com.github.teamjegl.challenge.domain.Participation
 import com.github.teamjegl.challenge.domain.ParticipationStatus
 import com.github.teamjegl.challenge.domain.Reward
 import com.github.teamjegl.challenge.domain.isUuid7
+import org.springframework.http.CacheControl
+import org.springframework.http.HttpHeaders
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
 import org.springframework.security.core.annotation.AuthenticationPrincipal
@@ -66,6 +68,17 @@ class ChallengeHttp(
         val challenge = service.create(parseId(jwt.subject), parseId(key), body)
         return ResponseEntity.created(URI.create("/api/v1/challenges/${challenge.challengeId}")).body(adminChallengeJson(challenge))
     }
+
+    // Admin reads mark hidden rewards and include drafts, so shared caches must never store them.
+    @GetMapping("/admin/challenges/{challengeId}")
+    fun adminGet(
+        @PathVariable challengeId: String,
+    ): ResponseEntity<Map<String, Any?>> =
+        ResponseEntity
+            .ok()
+            .cacheControl(CacheControl.noStore().cachePrivate())
+            .varyBy(HttpHeaders.AUTHORIZATION)
+            .body(adminChallengeJson(service.adminChallenge(parseId(challengeId))))
 
     @PostMapping("/challenges/{challengeId}/participations")
     @ResponseStatus(HttpStatus.CREATED)

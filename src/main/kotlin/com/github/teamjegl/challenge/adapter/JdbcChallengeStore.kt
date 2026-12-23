@@ -16,9 +16,11 @@ import com.github.teamjegl.challenge.domain.Progress
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.transaction.support.TransactionTemplate
 import tools.jackson.databind.ObjectMapper
+import java.security.MessageDigest
 import java.sql.ResultSet
 import java.time.Instant
 import java.time.ZoneOffset
+import java.util.HexFormat
 import java.util.UUID
 
 class JdbcChallengeStore(
@@ -43,6 +45,7 @@ class JdbcChallengeStore(
                     .query(Boolean::class.java)
                     .single()
             if (!acquired) throw ChallengeFailure(Failure.IDEMPOTENCY_REQUEST_IN_PROGRESS)
+            val fingerprint = fingerprint(request)
             val previous =
                 jdbc
                     .sql("select fingerprint, response from idempotency_request where user_id = ? and request_key = ?")
@@ -51,8 +54,10 @@ class JdbcChallengeStore(
                     .query { rs, _ -> rs.getString("fingerprint") to rs.getString("response") }
                     .optional()
             previous
-                .map { (fingerprint, body) ->
-                    if (fingerprint != request.fingerprint) throw ChallengeFailure(Failure.IDEMPOTENCY_KEY_MISMATCH)
+                .map { (stored, body) ->
+                    // A bare fingerprint is a row written before body digests; the caller re-checks those replays.
+                    val legacy = request.body != null && stored == request.fingerprint
+                    if (stored != fingerprint && !legacy) throw ChallengeFailure(Failure.IDEMPOTENCY_KEY_MISMATCH)
                     json.readValue(body, type)
                 }.orElseGet {
                     block().also {
@@ -60,12 +65,18 @@ class JdbcChallengeStore(
                             .sql("insert into idempotency_request (user_id, request_key, fingerprint, response) values (?, ?, ?, ?::jsonb)")
                             .param(user)
                             .param(key)
-                            .param(request.fingerprint)
+                            .param(fingerprint)
                             .param(json.writeValueAsString(it))
                             .update()
                     }
                 }
         }
+
+    private fun fingerprint(request: WriteRequest): String =
+        request.body?.let { body ->
+            val digest = MessageDigest.getInstance("SHA-256").digest(json.writeValueAsBytes(body))
+            "${request.fingerprint}/sha256:${HexFormat.of().formatHex(digest)}"
+        } ?: request.fingerprint
 
     override fun challenge(
         id: UUID,

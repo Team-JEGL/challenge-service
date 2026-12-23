@@ -64,7 +64,7 @@ class HiddenRewardIntegrationTest {
     @Autowired
     private lateinit var environment: ConfigurableEnvironment
 
-    private val admin = token(id(), "challenge:manage", mfa = true)
+    private val admin = token(ADMIN_USER, "challenge:manage", mfa = true)
 
     @Test
     fun `public detail and catalog cannot tell a hidden reward from no reward`() {
@@ -75,9 +75,8 @@ class HiddenRewardIntegrationTest {
                 published(listOf(XP, hiddenBadge(badges[0]))) to published(listOf(XP)),
                 published(listOf(hiddenBadge(badges[1]))) to published(emptyList()),
             )
-        val catalog = request("GET", "/challenges?size=100")
-        assertThat(catalog.statusCode()).isEqualTo(200)
-        val items = json.readTree(catalog.body()).path("items").associateBy { it.path("challengeId").stringValue() }
+        val catalog = catalogPages()
+        val items = catalog.flatMap { json.readTree(it).path("items") }.associateBy { it.path("challengeId").stringValue() }
 
         pairs.forEach { (hidden, plain) ->
             val (withHidden, without) = listOf(hidden, plain).map { request("GET", "/challenges/$it") }
@@ -90,7 +89,7 @@ class HiddenRewardIntegrationTest {
         }
         val allHidden = json.readTree(request("GET", "/challenges/${pairs.last().first}").body()).path("rewards")
         assertThat(allHidden.isArray && allHidden.isEmpty).isTrue()
-        assertThat(catalog.body()).doesNotContain("hidden").doesNotContain(badges[0]).doesNotContain(badges[1])
+        catalog.forEach { assertThat(it).doesNotContain("hidden").doesNotContain(badges[0]).doesNotContain(badges[1]) }
     }
 
     @Test
@@ -145,15 +144,123 @@ class HiddenRewardIntegrationTest {
 
     @Test
     fun `hidden reward creation is rejected while the flag is off`() {
-        val flag = MapPropertySource("hidden-reward-flag", mapOf("challenge.rewards.hidden-creation-enabled" to "false"))
-        environment.propertySources.addFirst(flag)
-        try {
+        withHiddenRewards(false) {
             val rejected = request("POST", "/challenges", admin, id(), draft(listOf(XP, hiddenBadge())))
             assertThat(rejected.statusCode()).isEqualTo(400)
             assertThat(json.readTree(rejected.body()).path("code").stringValue()).isEqualTo("VALIDATION_FAILED")
             assertThat(request("POST", "/challenges", admin, id(), draft(listOf(XP))).statusCode()).isEqualTo(201)
-        } finally {
-            environment.propertySources.remove(flag.name)
+        }
+    }
+
+    @Test
+    fun `a replay returns the stored response after the flag is turned off`() {
+        val key = id()
+        val body = draft(listOf(XP, hiddenBadge()))
+        val createdResponse = request("POST", "/challenges", admin, key, body)
+        assertThat(createdResponse.statusCode()).isEqualTo(201)
+
+        withHiddenRewards(false) {
+            val replay = request("POST", "/challenges", admin, key, body)
+            assertThat(replay.statusCode()).isEqualTo(201)
+            assertThat(replay.body()).isEqualTo(createdResponse.body())
+            assertThat(request("POST", "/challenges", admin, id(), body).statusCode()).isEqualTo(400)
+        }
+    }
+
+    @Test
+    fun `a create key replays only the same body`() {
+        val key = id()
+        val body = draft(listOf(XP, hiddenBadge()))
+        val createdResponse = request("POST", "/challenges", admin, key, body)
+        assertThat(createdResponse.statusCode()).isEqualTo(201)
+
+        // Formatting is not part of the request identity: the parsed body is hashed.
+        val reformatted = request("POST", "/challenges", admin, key, body.replace(",", " , "))
+        assertThat(reformatted.statusCode()).isEqualTo(201)
+        assertThat(reformatted.body()).isEqualTo(createdResponse.body())
+        listOf(draft(listOf(XP)), draft(listOf(XP, hiddenBadge())), body.replace("Hidden reward", "Other")).forEach {
+            val conflict = request("POST", "/challenges", admin, key, it)
+            assertThat(conflict.statusCode()).isEqualTo(422)
+            assertThat(json.readTree(conflict.body()).path("code").stringValue()).isEqualTo("IDEMPOTENCY_KEY_MISMATCH")
+        }
+        assertThat(fingerprint(key)).matches("create/sha256:[0-9a-f]{64}")
+    }
+
+    @Test
+    fun `create keys stored before body digests still replay the same body`() {
+        val key = id()
+        val body = draft(listOf(XP))
+        val createdResponse = request("POST", "/challenges", admin, key, body)
+        assertThat(createdResponse.statusCode()).isEqualTo(201)
+        jdbc
+            .sql("update idempotency_request set fingerprint = 'create' where user_id = ? and request_key = ?")
+            .param(ADMIN_USER)
+            .param(key)
+            .update()
+
+        assertThat(request("POST", "/challenges", admin, key, body).body()).isEqualTo(createdResponse.body())
+        val conflict = request("POST", "/challenges", admin, key, draft(listOf(XP, XP)))
+        assertThat(conflict.statusCode()).isEqualTo(422)
+        assertThat(json.readTree(conflict.body()).path("code").stringValue()).isEqualTo("IDEMPOTENCY_KEY_MISMATCH")
+        assertThat(fingerprint(key)).isEqualTo("create")
+    }
+
+    @Test
+    fun `admin detail marks hidden rewards and reads drafts`() {
+        val draftId = created(listOf(XP, hiddenBadge()))
+        val publishedId = published(listOf(hiddenBadge(), XP))
+
+        val draftResponse = request("GET", "/admin/challenges/$draftId", admin)
+        val publishedResponse = request("GET", "/admin/challenges/$publishedId", admin)
+
+        assertThat(draftResponse.statusCode()).isEqualTo(200)
+        val draftJson = json.readTree(draftResponse.body())
+        assertThat(draftJson.path("status").stringValue()).isEqualTo("DRAFT")
+        assertThat(draftJson.path("rewards").toList().map { it.path("hidden").booleanValue() }).containsExactly(false, true)
+        assertThat(
+            draftJson
+                .path("rewards")
+                .path(1)
+                .path("badgeId")
+                .isString,
+        ).isTrue()
+        assertThat(publishedResponse.statusCode()).isEqualTo(200)
+        assertThat(
+            json
+                .readTree(publishedResponse.body())
+                .path("rewards")
+                .toList()
+                .map { it.path("hidden").booleanValue() },
+        ).containsExactly(true, false)
+        assertThat(request("GET", "/challenges/$draftId").statusCode()).isEqualTo(404)
+        val public = request("GET", "/challenges/$publishedId")
+        assertThat(public.body()).doesNotContain("hidden")
+        val adminCache = publishedResponse.headers().allValues("Cache-Control").joinToString(",")
+        assertThat(adminCache).contains("private").contains("no-store")
+        assertThat(publishedResponse.headers().allValues("Vary").joinToString(",")).contains("Authorization")
+        assertThat(public.headers().allValues("Cache-Control").joinToString(",")).doesNotContain("private")
+        assertThat(public.headers().allValues("Cache-Control")).isNotEqualTo(publishedResponse.headers().allValues("Cache-Control"))
+        assertThat(request("GET", "/admin/challenges/${id()}", admin).statusCode()).isEqualTo(404)
+    }
+
+    @Test
+    fun `admin detail rejects callers without manage scope and MFA the same way for any id`() {
+        val existing = created(listOf(hiddenBadge()))
+        val callers =
+            mapOf(
+                token(id()) to "AUTH_INSUFFICIENT_SCOPE",
+                token(id(), "challenge:manage") to "AUTH_MFA_REQUIRED",
+                token(id(), "challenge.participation:read", mfa = true) to "AUTH_INSUFFICIENT_SCOPE",
+            )
+
+        assertThat(listOf(existing, id()).map { request("GET", "/admin/challenges/$it").statusCode() }).containsOnly(401)
+        callers.forEach { (jwt, code) ->
+            val failures = listOf(existing, id()).map { request("GET", "/admin/challenges/$it", jwt) }
+            assertThat(failures.map { it.statusCode() }).containsOnly(403)
+            val problems = failures.map { (json.readTree(it.body()) as ObjectNode).apply { remove(listOf("instance", "traceId")) } }
+            assertThat(problems.map { it.path("code").stringValue() }).containsOnly(code)
+            assertThat(problems.first()).isEqualTo(problems.last())
+            assertThat(failures.first().body()).doesNotContain("hidden").doesNotContain("BADGE")
         }
     }
 
@@ -233,6 +340,46 @@ class HiddenRewardIntegrationTest {
         ).containsExactly(false, false)
     }
 
+    private fun withHiddenRewards(
+        enabled: Boolean,
+        block: () -> Unit,
+    ) {
+        val flag = MapPropertySource("hidden-reward-flag", mapOf("challenge.rewards.hidden-creation-enabled" to enabled.toString()))
+        environment.propertySources.addFirst(flag)
+        try {
+            block()
+        } finally {
+            environment.propertySources.remove(flag.name)
+        }
+    }
+
+    // Walks every catalog page so the assertions do not depend on how many challenges other tests created.
+    private fun catalogPages(): List<String> {
+        val pages = mutableListOf<String>()
+        var page = 0
+        do {
+            val response = request("GET", "/challenges?size=100&page=$page")
+            assertThat(response.statusCode()).isEqualTo(200)
+            pages += response.body()
+            val totalPages =
+                json
+                    .readTree(response.body())
+                    .path("page")
+                    .path("totalPages")
+                    .asInt()
+            page++
+        } while (page < totalPages)
+        return pages
+    }
+
+    private fun fingerprint(key: UUID): String =
+        jdbc
+            .sql("select fingerprint from idempotency_request where user_id = ? and request_key = ?")
+            .param(ADMIN_USER)
+            .param(key)
+            .query(String::class.java)
+            .single()
+
     private fun hiddenBadge(badgeId: String = id().toString()): String = """{"kind":"BADGE","badgeId":"$badgeId","hidden":true}"""
 
     private fun draft(rewards: List<String>): String =
@@ -275,6 +422,7 @@ class HiddenRewardIntegrationTest {
     }
 
     companion object {
+        private val ADMIN_USER = id()
         private const val XP = """{"kind":"EXPERIENCE","amount":7}"""
         private const val EVENT_SCHEMA = "urn:team-jegl:contracts:challenge-service:event:challenge.participation.completed.v1"
         private val VARYING_FIELDS = Regex("\"(challengeId|createdAt|updatedAt)\":\"[^\"]*\"")
