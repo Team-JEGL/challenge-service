@@ -15,6 +15,7 @@ const val COMPLETION_TOPIC = "challenge.participation.events"
 private const val ACK_TIMEOUT_SECONDS = 10L
 private const val EVENT_TYPE = "challenge.participation.completed.v1"
 
+// The v1 event carries every reward, hidden ones included, and never the hidden flag.
 fun rewardJson(reward: Reward): Map<String, Any> =
     buildMap {
         put("kind", reward.kind.name)

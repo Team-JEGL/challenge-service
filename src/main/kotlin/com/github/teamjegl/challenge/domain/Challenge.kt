@@ -51,6 +51,8 @@ data class Reward(
     val kind: RewardKind,
     val amount: Long? = null,
     val badgeId: String? = null,
+    // Hidden rewards are omitted from public reads; jsonb written before this field existed reads as visible.
+    val hidden: Boolean = false,
 ) {
     fun validate() {
         when (kind) {

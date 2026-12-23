@@ -9,6 +9,7 @@ import com.github.teamjegl.challenge.domain.ParticipationMode
 import com.github.teamjegl.challenge.domain.ParticipationStatus
 import com.github.teamjegl.challenge.domain.Progress
 import com.github.teamjegl.challenge.domain.ProgressMode
+import com.github.teamjegl.challenge.domain.Reward
 import com.github.teamjegl.challenge.domain.uuid7
 import java.time.Clock
 import java.time.Instant
@@ -118,6 +119,7 @@ interface ChallengeStore {
 class ChallengeService(
     private val store: ChallengeStore,
     private val clock: Clock,
+    private val hiddenRewardsEnabled: () -> Boolean = { false },
 ) {
     fun create(
         user: UUID,
@@ -125,6 +127,7 @@ class ChallengeService(
         definition: Definition,
     ): Challenge {
         definition.validate()
+        require(definition.rewards.none(Reward::hidden) || hiddenRewardsEnabled())
         return store
             .idempotent(WriteRequest(user, key, "create"), Challenge::class.java) {
                 val now = now()

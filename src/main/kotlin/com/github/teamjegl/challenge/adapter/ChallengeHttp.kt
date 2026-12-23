@@ -11,6 +11,7 @@ import com.github.teamjegl.challenge.domain.Completion
 import com.github.teamjegl.challenge.domain.Definition
 import com.github.teamjegl.challenge.domain.Participation
 import com.github.teamjegl.challenge.domain.ParticipationStatus
+import com.github.teamjegl.challenge.domain.Reward
 import com.github.teamjegl.challenge.domain.isUuid7
 import org.springframework.http.HttpStatus
 import org.springframework.http.ResponseEntity
@@ -46,7 +47,7 @@ class ChallengeHttp(
         require(status != ChallengeStatus.DRAFT && page >= 0 && size in 1..100 && SORT.matches(sort))
         val (items, total) = service.catalog(CatalogQuery(status, page, size, sort))
         return mapOf(
-            "items" to items.map(::challengeJson),
+            "items" to items.map(::publicChallengeJson),
             "page" to mapOf("number" to page, "size" to size, "totalElements" to total, "totalPages" to (total + size - 1) / size),
         )
     }
@@ -54,7 +55,7 @@ class ChallengeHttp(
     @GetMapping("/challenges/{challengeId}")
     fun get(
         @PathVariable challengeId: String,
-    ): Map<String, Any?> = challengeJson(service.publicChallenge(parseId(challengeId)))
+    ): Map<String, Any?> = publicChallengeJson(service.publicChallenge(parseId(challengeId)))
 
     @PostMapping("/challenges")
     fun create(
@@ -63,7 +64,7 @@ class ChallengeHttp(
         @RequestBody body: Definition,
     ): ResponseEntity<Map<String, Any?>> {
         val challenge = service.create(parseId(jwt.subject), parseId(key), body)
-        return ResponseEntity.created(URI.create("/api/v1/challenges/${challenge.challengeId}")).body(challengeJson(challenge))
+        return ResponseEntity.created(URI.create("/api/v1/challenges/${challenge.challengeId}")).body(adminChallengeJson(challenge))
     }
 
     @PostMapping("/challenges/{challengeId}/participations")
@@ -80,7 +81,7 @@ class ChallengeHttp(
     @PostMapping("/challenges/{challengeId}/publish")
     fun publish(
         @PathVariable challengeId: String,
-    ): Map<String, Any?> = challengeJson(service.publishDraft(parseId(challengeId)))
+    ): Map<String, Any?> = adminChallengeJson(service.publishDraft(parseId(challengeId)))
 
     @PostMapping("/challenges/{challengeId}/progress")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -144,7 +145,22 @@ private fun parseCursor(value: String): UUID =
         throw ChallengeFailure(Failure.PAGINATION_CURSOR_INVALID)
     }
 
-private fun challengeJson(challenge: Challenge): Map<String, Any?> {
+// Public reads drop hidden rewards without a marker, so a hidden reward is indistinguishable from no reward.
+private fun publicChallengeJson(challenge: Challenge): Map<String, Any?> =
+    challengeJson(
+        challenge,
+        challenge.definition.rewards
+            .filterNot(Reward::hidden)
+            .map(::rewardJson),
+    )
+
+private fun adminChallengeJson(challenge: Challenge): Map<String, Any?> =
+    challengeJson(challenge, challenge.definition.rewards.map { rewardJson(it) + ("hidden" to it.hidden) })
+
+private fun challengeJson(
+    challenge: Challenge,
+    rewards: List<Map<String, Any>>,
+): Map<String, Any?> {
     val definition = challenge.definition
     return mapOf(
         "challengeId" to challenge.challengeId,
@@ -162,7 +178,7 @@ private fun challengeJson(challenge: Challenge): Map<String, Any?> {
             ),
         "target" to definition.target,
         "recurrence" to null,
-        "rewards" to definition.rewards.map(::rewardJson),
+        "rewards" to rewards,
         "status" to challenge.status,
         "createdAt" to challenge.createdAt.toString(),
         "updatedAt" to challenge.updatedAt.toString(),

@@ -8,6 +8,7 @@ import org.springframework.boot.autoconfigure.SpringBootApplication
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty
 import org.springframework.boot.runApplication
 import org.springframework.context.annotation.Bean
+import org.springframework.core.env.Environment
 import org.springframework.jdbc.core.simple.JdbcClient
 import org.springframework.kafka.core.KafkaTemplate
 import org.springframework.scheduling.annotation.EnableScheduling
@@ -26,7 +27,14 @@ class ChallengeApplication {
     ): ChallengeStore = JdbcChallengeStore(jdbc, tx, json)
 
     @Bean
-    fun challengeService(store: ChallengeStore): ChallengeService = ChallengeService(store, Clock.systemUTC())
+    fun challengeService(
+        store: ChallengeStore,
+        environment: Environment,
+    ): ChallengeService =
+        ChallengeService(store, Clock.systemUTC()) {
+            // Read on every creation so the check follows the current environment value.
+            environment.getProperty("challenge.rewards.hidden-creation-enabled", Boolean::class.javaObjectType, false)
+        }
 
     @Bean
     @ConditionalOnProperty(name = ["challenge.outbox.enabled"], havingValue = "true", matchIfMissing = true)
