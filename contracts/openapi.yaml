@@ -54,7 +54,11 @@ paths:
         관리자 권한 매트릭스 미확정(D-B16). 이 초안은 scope `challenge:manage`와 MFA(`amr`) 요구만 명시한다.
         보상에 `hidden: true`를 지정하면 공개 조회에서 제외된다. 숨은 보상 생성이 설정(`challenge.rewards.hidden-creation-enabled`)으로
         꺼져 있으면 `hidden: true`가 있는 요청은 400 VALIDATION_FAILED를 반환한다. 보상 수 제한(20개)은 숨은 보상을 포함해 센다.
-        응답은 숨김 여부를 포함한 관리자 표현(AdminChallenge)이며, 같은 Idempotency-Key 재요청도 같은 응답을 재현한다.
+        응답은 숨김 여부를 포함한 관리자 표현(AdminChallenge)이다.
+        같은 관리자가 같은 Idempotency-Key로 재요청하면 요청 본문의 챌린지 정의를 저장된 응답의 정의와 비교한다.
+        같으면 저장된 응답을 재현하고, 다르면 422 IDEMPOTENCY_KEY_MISMATCH를 반환한다. 비교는 해석된 정의 값으로 하므로
+        공백, 키 순서, 생략과 명시적 null의 차이는 같은 본문으로 본다. 재현은 숨은 보상 생성 설정보다 먼저 처리하므로
+        설정이 꺼진 뒤에도 저장된 응답을 돌려준다. 같은 키가 처리 중이면 409 IDEMPOTENCY_REQUEST_IN_PROGRESS를 반환한다.
       x-pending-decision:
         - D-B16
       security:
@@ -85,6 +89,8 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/Conflict"
         "422":
           $ref: "#/components/responses/UnprocessableContent"
   /api/v1/challenges/{challengeId}:
@@ -163,6 +169,47 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           $ref: "#/components/responses/Conflict"
+  /api/v1/admin/challenges/{challengeId}:
+    parameters:
+      - $ref: "#/components/parameters/ChallengeId"
+    get:
+      operationId: getAdminChallenge
+      summary: (관리자) 챌린지 상세
+      description: |
+        scope `challenge:manage`와 MFA(`amr`)가 필요하다. 권한 검사는 챌린지 조회보다 먼저 하므로, 권한이 없는 호출자는
+        챌린지 존재 여부와 관계없이 같은 401/403을 받는다.
+        DRAFT를 포함한 모든 상태를 조회하며, 응답은 숨김 여부를 포함한 관리자 표현(AdminChallenge)이다.
+        공개 응답과 캐시에서 섞이지 않도록 200에는 `Cache-Control: no-store, private`와 `Vary: Authorization`을,
+        이 경로의 오류 응답(400, 404)에도 `Vary: Authorization`을 붙인다.
+      x-pending-decision:
+        - D-B16
+      security:
+        - platformOidc:
+            - challenge:manage
+      responses:
+        "200":
+          description: 챌린지 (숨김 여부를 포함한 관리자 표현)
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                const: no-store, private
+            Vary:
+              schema:
+                type: string
+                const: Authorization
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AdminChallenge"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/challenges/{challengeId}/progress:
     parameters:
       - $ref: "#/components/parameters/ChallengeId"

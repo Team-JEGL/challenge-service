@@ -86,6 +86,8 @@ class Security {
                         "/api/v1/challenges/*/publish",
                         "/api/v1/challenges/*/progress",
                     ).access(userScope(MANAGE))
+                    .requestMatchers(HttpMethod.GET, "/api/v1/admin/challenges/*")
+                    .access(userScope(MANAGE))
                     .requestMatchers(HttpMethod.GET, "/api/v1/participations")
                     .access(userScope(READ))
                     .requestMatchers(HttpMethod.POST, "/api/v1/challenges/*/participations", "/api/v1/participations/*/completions")

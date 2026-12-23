@@ -127,12 +127,14 @@ class ChallengeService(
         definition: Definition,
     ): Challenge {
         definition.validate()
-        require(definition.rewards.none(Reward::hidden) || hiddenRewardsEnabled())
         return store
             .idempotent(WriteRequest(user, key, "create"), Challenge::class.java) {
+                // Checked only for new creations so a replay still returns the stored response after the flag is turned off.
+                require(definition.rewards.none(Reward::hidden) || hiddenRewardsEnabled())
                 val now = now()
                 Challenge(uuid7(now), 1, definition, ChallengeStatus.DRAFT, now, now).also(store::insert)
             }.also {
+                // The key's identity is the stored definition, not a serialized form, so a replay survives model or mapper changes.
                 if (it.definition != definition) throw ChallengeFailure(Failure.IDEMPOTENCY_KEY_MISMATCH)
             }
     }
@@ -176,6 +178,9 @@ class ChallengeService(
     fun publicChallenge(id: UUID): Challenge =
         store.challenge(id)?.takeIf { it.status != ChallengeStatus.DRAFT }
             ?: throw ChallengeFailure(Failure.CHALLENGE_NOT_FOUND)
+
+    // Administrators read drafts too; authorization happens before this call.
+    fun adminChallenge(id: UUID): Challenge = store.challenge(id) ?: throw ChallengeFailure(Failure.CHALLENGE_NOT_FOUND)
 
     fun catalog(query: CatalogQuery): Pair<List<Challenge>, Long> = store.transaction { store.catalog(query) }
 
