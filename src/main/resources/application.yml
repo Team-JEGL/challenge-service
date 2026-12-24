@@ -27,3 +27,14 @@ challenge:
     jwks: ${CHALLENGE_JWT_JWKS_URI}
   rewards:
     hidden-creation-enabled: ${CHALLENGE_HIDDEN_REWARDS_ENABLED:false}
+    badge-eligibility:
+      enabled: ${CHALLENGE_REWARD_BADGE_ELIGIBILITY_ENABLED:true}
+      base-url: ${CHALLENGE_REWARD_BASE_URL:}
+      token-url: ${CHALLENGE_REWARD_TOKEN_URL:}
+      assertion-audience: ${CHALLENGE_REWARD_ASSERTION_AUDIENCE:}
+      client-id: ${CHALLENGE_REWARD_CLIENT_ID:svc-challenge}
+      # Private RSA JWK for svc-challenge private_key_jwt; configure either client-key-path or client-key via env.
+      client-key-path: ${CHALLENGE_REWARD_CLIENT_KEY_PATH:}
+      client-key: ${CHALLENGE_REWARD_CLIENT_KEY:}
+      timeout: ${CHALLENGE_REWARD_TIMEOUT:PT3S}
+      max-concurrent: ${CHALLENGE_REWARD_MAX_CONCURRENT:16}

@@ -2,6 +2,7 @@ package com.github.teamjegl.challenge
 
 import com.github.teamjegl.challenge.adapter.CompletionRelay
 import com.github.teamjegl.challenge.adapter.JdbcChallengeStore
+import com.github.teamjegl.challenge.application.BadgeRewardEligibilityVerifier
 import com.github.teamjegl.challenge.application.ChallengeService
 import com.github.teamjegl.challenge.application.ChallengeStore
 import org.springframework.boot.autoconfigure.SpringBootApplication
@@ -30,11 +31,21 @@ class ChallengeApplication {
     fun challengeService(
         store: ChallengeStore,
         environment: Environment,
+        badgeEligibilityVerifier: BadgeRewardEligibilityVerifier,
     ): ChallengeService =
-        ChallengeService(store, Clock.systemUTC()) {
-            // Read on every creation so the check follows the current environment value.
-            environment.getProperty("challenge.rewards.hidden-creation-enabled", Boolean::class.javaObjectType, false)
-        }
+        ChallengeService(
+            store = store,
+            clock = Clock.systemUTC(),
+            hiddenRewardsEnabled = {
+                // Read on every creation so the check follows the current environment value.
+                environment.getProperty("challenge.rewards.hidden-creation-enabled", Boolean::class.javaObjectType, false)
+            },
+            badgeEligibilityVerifier = badgeEligibilityVerifier,
+            badgeEligibilityVerificationEnabled = {
+                // Default on; when disabled, BADGE rewards are conservatively rejected until activation completes.
+                environment.getProperty("challenge.rewards.badge-eligibility.enabled", Boolean::class.javaObjectType, true)
+            },
+        )
 
     @Bean
     @ConditionalOnProperty(name = ["challenge.outbox.enabled"], havingValue = "true", matchIfMissing = true)

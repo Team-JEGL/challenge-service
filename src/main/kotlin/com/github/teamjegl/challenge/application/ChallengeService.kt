@@ -10,11 +10,14 @@ import com.github.teamjegl.challenge.domain.ParticipationStatus
 import com.github.teamjegl.challenge.domain.Progress
 import com.github.teamjegl.challenge.domain.ProgressMode
 import com.github.teamjegl.challenge.domain.Reward
+import com.github.teamjegl.challenge.domain.RewardKind
 import com.github.teamjegl.challenge.domain.uuid7
 import java.time.Clock
 import java.time.Instant
 import java.time.temporal.ChronoUnit
 import java.util.UUID
+
+private const val HTTP_SERVICE_UNAVAILABLE = 503
 
 enum class Failure(
     val status: Int,
@@ -26,11 +29,22 @@ enum class Failure(
     CHALLENGE_NOT_OPEN(409),
     CHALLENGE_DRAFT_EXPIRED(409),
     CHALLENGE_COMPLETION_NOT_ALLOWED(409),
+    CHALLENGE_BADGE_REWARD_NOT_ELIGIBLE(409),
     IDEMPOTENCY_KEY_MISMATCH(422),
     IDEMPOTENCY_REQUEST_IN_PROGRESS(409),
     PAGINATION_CURSOR_INVALID(400),
     AUTH_MFA_REQUIRED(403),
     AUTH_FORBIDDEN(403),
+    DEPENDENCY_UNAVAILABLE(HTTP_SERVICE_UNAVAILABLE),
+}
+
+fun interface BadgeRewardEligibilityVerifier {
+    /**
+     * Returns `true` only when every badge ID in [badgeIds] is confirmed eligible for public challenge rewards.
+     * Returns `false` when verification succeeded for every badge and at least one is ineligible.
+     * Must fail closed by throwing [ChallengeFailure] with [Failure.DEPENDENCY_UNAVAILABLE] on any error.
+     */
+    fun allEligible(badgeIds: List<String>): Boolean
 }
 
 class ChallengeFailure(
@@ -120,6 +134,9 @@ class ChallengeService(
     private val store: ChallengeStore,
     private val clock: Clock,
     private val hiddenRewardsEnabled: () -> Boolean = { false },
+    private val badgeEligibilityVerifier: BadgeRewardEligibilityVerifier =
+        BadgeRewardEligibilityVerifier { throw ChallengeFailure(Failure.DEPENDENCY_UNAVAILABLE) },
+    private val badgeEligibilityVerificationEnabled: () -> Boolean = { true },
 ) {
     fun create(
         user: UUID,
@@ -131,6 +148,7 @@ class ChallengeService(
             .idempotent(WriteRequest(user, key, "create"), Challenge::class.java) {
                 // Checked only for new creations so a replay still returns the stored response after the flag is turned off.
                 require(definition.rewards.none(Reward::hidden) || hiddenRewardsEnabled())
+                verifyBadgeRewards(definition)
                 val now = now()
                 Challenge(uuid7(now), 1, definition, ChallengeStatus.DRAFT, now, now).also(store::insert)
             }.also {
@@ -143,7 +161,12 @@ class ChallengeService(
         store.transaction {
             val challenge = store.challenge(id, forUpdate = true)
             val now = now()
-            challenge?.status == ChallengeStatus.DRAFT && !hasEnded(challenge, now) && store.publish(id, now)
+            if (challenge?.status == ChallengeStatus.DRAFT && !hasEnded(challenge, now)) {
+                verifyBadgeRewards(challenge.definition)
+                store.publish(id, now)
+            } else {
+                false
+            }
         }
 
     fun publishDraft(id: UUID): Challenge =
@@ -161,11 +184,30 @@ class ChallengeService(
                 ChallengeStatus.DRAFT -> {
                     val now = now()
                     if (hasEnded(challenge, now)) throw ChallengeFailure(Failure.CHALLENGE_DRAFT_EXPIRED)
+                    verifyBadgeRewards(challenge.definition)
                     check(store.publish(id, now))
                     challenge.copy(status = ChallengeStatus.PUBLISHED, updatedAt = now)
                 }
             }
         }
+
+    // Checks every BADGE reward (including hidden: true) against reward-service; fail-closed when disabled or unavailable.
+    private fun verifyBadgeRewards(definition: Definition) {
+        val badgeIds =
+            definition.rewards
+                .asSequence()
+                .filter { it.kind == RewardKind.BADGE }
+                .map { requireNotNull(it.badgeId) }
+                .distinct()
+                .toList()
+        if (badgeIds.isEmpty()) return
+        if (!badgeEligibilityVerificationEnabled()) {
+            throw ChallengeFailure(Failure.DEPENDENCY_UNAVAILABLE)
+        }
+        if (!badgeEligibilityVerifier.allEligible(badgeIds)) {
+            throw ChallengeFailure(Failure.CHALLENGE_BADGE_REWARD_NOT_ELIGIBLE)
+        }
+    }
 
     private fun hasEnded(
         challenge: Challenge,
