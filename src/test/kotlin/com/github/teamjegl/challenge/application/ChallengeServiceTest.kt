@@ -124,7 +124,7 @@ class ChallengeServiceTest {
         val definition = challenge(ChallengeStatus.DRAFT).definition
         val hidden = definition.copy(rewards = listOf(Reward(RewardKind.POINT, amount = 1, hidden = true)))
         var enabled = false
-        val flagged = ChallengeService(store, Clock.fixed(now, ZoneOffset.UTC)) { enabled }
+        val flagged = ChallengeService(store, Clock.fixed(now, ZoneOffset.UTC), hiddenRewardsEnabled = { enabled })
 
         assertThatThrownBy { flagged.create(id, id, hidden) }.isInstanceOf(IllegalArgumentException::class.java)
         verifyNoInteractions(delegate)
@@ -137,6 +137,70 @@ class ChallengeServiceTest {
                 .single()
                 .hidden,
         ).isTrue()
+    }
+
+    @Test
+    fun `badge eligibility verification checks distinct badges on create and publish and fails closed when disabled`() {
+        val badgeA = uuid7(now).toString()
+        val badgeB = uuid7(now.plusMillis(1)).toString()
+        val withBadges =
+            challenge(ChallengeStatus.DRAFT).definition.copy(
+                rewards =
+                    listOf(
+                        Reward(RewardKind.EXPERIENCE, amount = 5),
+                        Reward(RewardKind.BADGE, badgeId = badgeA),
+                        Reward(RewardKind.BADGE, badgeId = badgeA),
+                        Reward(RewardKind.BADGE, badgeId = badgeB, hidden = true),
+                    ),
+            )
+        val seen = mutableListOf<List<String>>()
+        var eligible = true
+        var flagEnabled = true
+        val verifiedService =
+            ChallengeService(
+                store = store,
+                clock = Clock.fixed(now, ZoneOffset.UTC),
+                hiddenRewardsEnabled = { true },
+                badgeEligibilityVerifier = { ids ->
+                    seen += ids
+                    eligible
+                },
+                badgeEligibilityVerificationEnabled = { flagEnabled },
+            )
+
+        val created = verifiedService.create(id, id, withBadges)
+        assertThat(created.definition).isEqualTo(withBadges)
+        assertThat(seen).containsExactly(listOf(badgeA, badgeB))
+
+        `when`(delegate.challenge(id, forUpdate = true)).thenReturn(created.copy(challengeId = id))
+        `when`(delegate.publish(id, now)).thenReturn(true)
+        assertThat(verifiedService.publishDraft(id).status).isEqualTo(ChallengeStatus.PUBLISHED)
+        assertThat(seen).containsExactly(listOf(badgeA, badgeB), listOf(badgeA, badgeB))
+
+        eligible = false
+        assertThatThrownBy { verifiedService.create(id, id, withBadges) }
+            .isInstanceOfSatisfying(ChallengeFailure::class.java) {
+                assertThat(it.failure).isEqualTo(Failure.CHALLENGE_BADGE_REWARD_NOT_ELIGIBLE)
+            }
+        assertThatThrownBy { verifiedService.publishDraft(id) }
+            .isInstanceOfSatisfying(ChallengeFailure::class.java) {
+                assertThat(it.failure).isEqualTo(Failure.CHALLENGE_BADGE_REWARD_NOT_ELIGIBLE)
+            }
+
+        flagEnabled = false
+        val countBeforeDisabled = seen.size
+        assertThatThrownBy { verifiedService.create(id, id, withBadges) }
+            .isInstanceOfSatisfying(ChallengeFailure::class.java) {
+                assertThat(it.failure).isEqualTo(Failure.DEPENDENCY_UNAVAILABLE)
+            }
+        assertThatThrownBy { verifiedService.publishDraft(id) }
+            .isInstanceOfSatisfying(ChallengeFailure::class.java) {
+                assertThat(it.failure).isEqualTo(Failure.DEPENDENCY_UNAVAILABLE)
+            }
+        assertThat(seen).hasSize(countBeforeDisabled)
+        // Non-badge challenges remain allowed when the flag is off.
+        assertThat(verifiedService.create(id, id, challenge(ChallengeStatus.DRAFT).definition).status)
+            .isEqualTo(ChallengeStatus.DRAFT)
     }
 
     private fun challenge(status: ChallengeStatus): Challenge =
